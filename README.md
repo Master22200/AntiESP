@@ -4,16 +4,19 @@ AntiESP is a server-side NeoForge mod designed to reduce X-ray and ESP informati
 
 > **Current source snapshot:** Minecraft 1.21.11 / NeoForge 21.11.48, development version `1.0.0-1.21.11-dev.2`. This repository branch is a core-only development port. It is not presented as a final stable release.
 
-## Planned branch layout
+## Repository branches
 
-| Intended branch | Minecraft | Loader | Java | Integrations planned for that branch |
-|---|---|---|---|---|
-| `main` | 1.21.11 | NeoForge 21.11.48 | 21 | Core-only; no Create or Sable integration |
-| `mc-1.21.1` | 1.21.1 | NeoForge | 21 | Create/Sable support maintained in its own source line |
-| `mc-1.20.1` | 1.20.1 | NeoForge | 17 | Create 6.0.8 integration maintained in its own source line |
+This repository contains three independently maintained source branches:
 
-The repository is being organized into these independent branches. Until a branch is published, treat its row as the intended layout rather than proof that the remote branch already exists. API, loader and integration support are branch-specific; do not copy source files between branches without adapting and testing them.
+| Branch | Minecraft | Loader | Java | Source-line status |
+|---|---|---|---:|---|
+| `main` | 1.21.11 | NeoForge 21.11.48 | 21 | Core-only development port; Create and Sable integrations are not included. |
+| `mc-1.21.1` | 1.21.1 | NeoForge 21.1.x | 21 | Separate source line with optional Create and Sable compatibility. |
+| `mc-1.20.1` | 1.20.1 | NeoForge 47.1.106 | 17 | Legacy/candidate source line; known validation blockers are documented in `RELEASE-BLOCKERS-RU.md`. |
 
+All three branches exist in the remote repository. Each branch has its own build configuration, loader/API constraints, documentation and validation history. Do not copy source files between branches without adapting and testing them.
+
+A published CurseForge file must not be assumed to be byte-for-byte equivalent to the current HEAD of a source branch. The exact relationship between a distributable JAR, its source commit and its SHA-256 must be verified before creating a corresponding Git tag or GitHub Release. A successful CI build proves compilation and packaging for that source commit; it does not certify every gameplay or network-security property.
 ## Core features
 
 - Per-player personalized chunk serialization.
