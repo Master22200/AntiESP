@@ -1,0 +1,13 @@
+{
+  "itemGroup.antiesp": "Example Mod Tab",
+  "block.antiesp.example_block": "Example Block",
+  "item.antiesp.example_item": "Example Item",
+
+  "antiesp.configuration.title": "AntiESP Configs",
+  "antiesp.configuration.section.antiesp.common.toml": "AntiESP Configs",
+  "antiesp.configuration.section.antiesp.common.toml.title": "AntiESP Configs",
+  "antiesp.configuration.items": "Item List",
+  "antiesp.configuration.logDirtBlock": "Log Dirt Block",
+  "antiesp.configuration.magicNumberIntroduction": "Magic Number Text",
+  "antiesp.configuration.magicNumber": "Magic Number"
+}

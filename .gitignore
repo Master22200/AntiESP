@@ -1,0 +1,17 @@
+﻿.gradle/
+**/.gradle/
+build/
+**/build/
+run/
+**/run/
+bin/
+**/bin/
+logs/
+crash-reports/
+.idea/
+.vscode/
+backups/
+backup*/
+*.log
+*.hprof
+*.zip
