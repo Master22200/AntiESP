@@ -20,7 +20,7 @@ jobs:
 
       # CI pins Gradle directly; local builds use the committed 9.2.1 Wrapper.
       - name: Setup Gradle 9.2.1
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.2.1'
 
