@@ -6,8 +6,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 
 public final class HiddenContainerMiningGuard {
 
@@ -26,12 +26,12 @@ public final class HiddenContainerMiningGuard {
                 event.getPos();
 
         /*
-         * optional sub-level integration:
+         * Sable/Aeronautics:
          *
          * AntiESP completely ignores mining interaction
-         * inside the player's current optional sub-level context.
+         * inside the player's current Sable context.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -72,10 +72,10 @@ public final class HiddenContainerMiningGuard {
         }
 
         /*
-         * optional sub-level integration is outside ordinary AntiESP
+         * Sable/Aeronautics is outside ordinary AntiESP
          * container protection.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -84,14 +84,16 @@ public final class HiddenContainerMiningGuard {
         }
 
         BlockState serverState =
-                level.getBlockState(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+
+        // Packet handling runs before vanilla's ordinary reach/chunk checks.
+        // Do not synchronously load a chunk for an untrusted client position.
+        if (serverState == null) {
+            return true;
+        }
 
         BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 serverState,
@@ -104,7 +106,7 @@ public final class HiddenContainerMiningGuard {
                 ContainerGuard.getBarrelVisibilityManager();
 
         if (manager == null) {
-            return false;
+            return true;
         }
 
         return !manager.isBarrelVisible(
@@ -128,7 +130,7 @@ public final class HiddenContainerMiningGuard {
 
         return isHiddenContainer(
                 player,
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+                player.serverLevel(),
                 pos
         );
     }

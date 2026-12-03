@@ -5,14 +5,12 @@ import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
-import net.minecraft.resources.Identifier;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 
 public final class SoundSanitizer {
 
@@ -24,8 +22,8 @@ public final class SoundSanitizer {
      * because it is associated with a protected container that
      * is hidden from this player.
      *
-     * optional sub-level integration is outside ordinary AntiESP sound
-     * filtering. This is required because optional sub-level can move the
+     * Sable / Aeronautics is outside ordinary AntiESP sound
+     * filtering. This is required because Sable can move the
      * physical representation of a container between coordinate
      * spaces while packets are still being emitted.
      */
@@ -51,51 +49,41 @@ public final class SoundSanitizer {
                 );
 
         /*
-         * Full optional sub-level integration bypass.
+         * Full Sable / Aeronautics bypass.
          *
          * Never suppress a container sound belonging to:
          *
-         * - an actual non-vanilla sub-level;
-         * - the player's current optional sub-level tracking / vehicle context.
+         * - an actual Sable sub-level;
+         * - the player's current Sable tracking / vehicle context.
          *
-         * optional sub-level owns synchronization of these sounds.
+         * Sable owns synchronization of these sounds.
          */
-        if (SubLevelCompatibility.isInSubLevel(
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+        if (SableOreIntegration.isInSubLevel(
+                player.serverLevel(),
                 pos
-        ) || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        ) || SableOreIntegration.isInPlayerSableContext(
                 player,
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+                player.serverLevel(),
                 pos
         )) {
             return false;
         }
 
-        ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) player.level());
-
-        /*
-         * Sound packet filtering runs from the outgoing send() boundary.
-         * Never turn this check into a synchronous chunk load while the
-         * chunk is being unloaded by C2ME/vanilla.
-         */
-        LevelChunk loadedChunk =
-                level.getChunkSource().getChunkNow(
-                        pos.getX() >> 4,
-                        pos.getZ() >> 4
-                );
-
-        if (loadedChunk == null) {
-            return true;
-        }
-
         BlockState serverState =
-                loadedChunk.getBlockState(
+                ProtectedBlockSanitizer.getLoadedBlockState(
+                        player.serverLevel(),
                         pos
                 );
 
+        // Container-specific sounds at an unloaded/unverifiable position
+        // are suppressed; sound filtering never forces a chunk load.
+        if (serverState == null) {
+            return true;
+        }
+
         BlockEntity blockEntity =
-                loadedChunk.getBlockEntity(
+                ProtectedBlockSanitizer.getLoadedBlockEntity(
+                        player.serverLevel(),
                         pos
                 );
 
@@ -120,7 +108,7 @@ public final class SoundSanitizer {
             if (manager != null
                     && manager.isBarrelVisible(
                     player,
-                    level,
+                    player.serverLevel(),
                     pos
             )) {
                 return false;
@@ -228,7 +216,7 @@ public final class SoundSanitizer {
             return false;
         }
 
-        Identifier soundId =
+        ResourceLocation soundId =
                 BuiltInRegistries.SOUND_EVENT.getKey(
                         sound
                 );

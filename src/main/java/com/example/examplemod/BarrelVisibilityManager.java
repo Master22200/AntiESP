@@ -1,5 +1,7 @@
 package com.example.examplemod;
 
+import net.minecraft.util.Mth;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -21,18 +23,18 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.level.BlockEvent;
-import net.neoforged.neoforge.event.level.ChunkWatchEvent;
-import net.neoforged.neoforge.event.tick.PlayerTickEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.event.level.ChunkWatchEvent;
+import net.minecraftforge.event.TickEvent;
 
 
 /**
@@ -45,7 +47,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  *     visible container -> real BlockState
  *     hidden container  -> AIR
  *
- * optional sub-level integration sub-levels are intentionally excluded from
+ * Sable / Aeronautics sub-levels are intentionally excluded from
  * AntiESP container tracking. Their containers remain fully visible.
  *
  * Scheduling model:
@@ -485,9 +487,9 @@ public final class BarrelVisibilityManager {
      *
      * The Level comes from the authoritative interaction event.
      *
-     * optional sub-level integration containers are outside ordinary AntiESP
+     * Sable/Aeronautics containers are outside ordinary AntiESP
      * container visibility rules when they belong to the player's
-     * current optional sub-level context.
+     * current Sable context.
      */
     public boolean isBarrelVisible(
             ServerPlayer player,
@@ -501,10 +503,10 @@ public final class BarrelVisibilityManager {
         }
 
         /*
-         * optional sub-level integration interaction is outside ordinary AntiESP
+         * Sable/Aeronautics interaction is outside ordinary AntiESP
          * container visibility rules.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -516,7 +518,7 @@ public final class BarrelVisibilityManager {
          * Ordinary container tracking belongs to the player's
          * actual ServerLevel.
          */
-        if (level != ((net.minecraft.server.level.ServerLevel) player.level())) {
+        if (level != player.serverLevel()) {
             return false;
         }
 
@@ -540,13 +542,13 @@ public final class BarrelVisibilityManager {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) player.level());
+                player.serverLevel();
 
         /*
          * Full AntiESP bypass for a block which is actually located
-         * inside an optional sub-level integration sub-level.
+         * inside a Sable/Aeronautics sub-level.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -554,14 +556,13 @@ public final class BarrelVisibilityManager {
         }
 
         BlockState containerState =
-                level.getBlockState(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+        if (containerState == null) {
+            return false;
+        }
 
         BlockEntity containerEntity =
-                level.getBlockEntity(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 containerState,
@@ -708,7 +709,7 @@ public final class BarrelVisibilityManager {
     }
 
     /**
-     * Регистрирует контейнер, который optional sub-level только что восстановил
+     * Регистрирует контейнер, который Sable только что восстановил
      * обратно в parent ServerLevel.
      *
      * Важно:
@@ -727,7 +728,7 @@ public final class BarrelVisibilityManager {
      * Это устраняет состояние "сундук невидим до ПКМ" без создания
      * fake tracking для unwatched chunks.
      */
-    public void markSpecialSubLevelRestoredContainer(
+    public void markSableRestoredContainer(
             ServerLevel level,
             BlockPos pos,
             BlockState restoredState
@@ -748,7 +749,7 @@ public final class BarrelVisibilityManager {
         /*
          * На всякий случай не регистрируем настоящий sub-level.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -773,7 +774,7 @@ public final class BarrelVisibilityManager {
                 level.players()) {
 
             if (player == null
-                    || ((net.minecraft.server.level.ServerLevel) player.level()) != level) {
+                    || player.serverLevel() != level) {
                 continue;
             }
 
@@ -784,7 +785,7 @@ public final class BarrelVisibilityManager {
              * IMPORTANT:
              *
              * Do NOT create a new tracking chunk here.
-             * optional sub-level restore is allowed to reinsert the container only
+             * Sable restore is allowed to reinsert the container only
              * for a chunk which is already tracked for this player.
              */
             Map<TrackingChunkKey, Set<BlockPos>> playerChunks =
@@ -871,9 +872,12 @@ public final class BarrelVisibilityManager {
      */
     @SubscribeEvent
     public void onPlayerTick(
-            PlayerTickEvent.Post event
+            TickEvent.PlayerTickEvent event
     ) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        if (!(event.player instanceof ServerPlayer player)) {
             return;
         }
 
@@ -1052,9 +1056,12 @@ public final class BarrelVisibilityManager {
                     ray.currentPos();
 
             BlockState state =
-                    level.getBlockState(
-                            currentPos
-                    );
+                    ProtectedBlockSanitizer.getLoadedBlockState(level, currentPos);
+            if (state == null) {
+                // An unloaded voxel is a hard LOS blocker, not a reason
+                // to synchronously load a chunk while tracing visibility.
+                return false;
+            }
 
             double nextT =
                     ray.nextT();
@@ -1140,14 +1147,14 @@ public final class BarrelVisibilityManager {
             double nextT
     ) {
         double segmentStartT =
-                Math.clamp(
+                Mth.clamp(
                         currentT,
                         0.0D,
                         1.0D
                 );
 
         double segmentEndT =
-                Math.clamp(
+                Mth.clamp(
                         nextT,
                         0.0D,
                         1.0D
@@ -1179,7 +1186,7 @@ public final class BarrelVisibilityManager {
             double t
     ) {
         double clampedT =
-                Math.clamp(
+                Mth.clamp(
                         t,
                         0.0D,
                         1.0D
@@ -1221,10 +1228,12 @@ public final class BarrelVisibilityManager {
     private boolean isPassThroughArchitecturalBlock(
             BlockState state
     ) {
-        return state.getBlock() instanceof DoorBlock
+        if (state.getBlock() instanceof DoorBlock
                 || state.getBlock() instanceof TrapDoorBlock
-                || state.getBlock() instanceof FenceGateBlock
-                || state.is(Blocks.BELL);
+                || state.getBlock() instanceof FenceGateBlock) {
+            return state.getValue(BlockStateProperties.OPEN);
+        }
+        return state.is(Blocks.BELL);
     }
 
     private boolean isGlassBlock(
@@ -1270,7 +1279,7 @@ public final class BarrelVisibilityManager {
 
     @SubscribeEvent
     public void onChunkSent(
-            ChunkWatchEvent.Sent event
+            ChunkWatchEvent.Watch event
     ) {
         ServerPlayer player =
                 event.getPlayer();
@@ -1279,12 +1288,12 @@ public final class BarrelVisibilityManager {
                 event.getChunk();
 
         /*
-         * Full optional sub-level integration bypass.
+         * Full Sable/Aeronautics bypass.
          *
-         * optional sub-level chunks are not inserted into the ordinary
+         * Sable chunks are not inserted into the ordinary
          * AntiESP container tracking structure.
          */
-        if (SubLevelCompatibility.isSpecialSubLevelChunk(
+        if (SableOreIntegration.isSableSubLevelChunk(
                 chunk
         )) {
             return;
@@ -1298,7 +1307,7 @@ public final class BarrelVisibilityManager {
 
         levelByPlayer.put(
                 playerId,
-                ((net.minecraft.server.level.ServerLevel) player.level())
+                player.serverLevel()
         );
 
         Map<TrackingChunkKey, Set<BlockPos>> playerChunks =
@@ -1378,9 +1387,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Defensive optional sub-level bypass.
+         * Defensive Sable bypass.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1416,9 +1425,9 @@ public final class BarrelVisibilityManager {
         }
 
         /*
-         * Full optional sub-level integration bypass.
+         * Full Sable/Aeronautics bypass.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1426,14 +1435,13 @@ public final class BarrelVisibilityManager {
         }
 
         BlockState state =
-                level.getBlockState(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+        if (state == null) {
+            return false;
+        }
 
         BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 state,
@@ -1687,9 +1695,9 @@ public final class BarrelVisibilityManager {
                 event.getPos().immutable();
 
         /*
-         * Never add optional sub-level integration containers to AntiESP tracking.
+         * Never add Sable/Aeronautics containers to AntiESP tracking.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1757,9 +1765,9 @@ public final class BarrelVisibilityManager {
                 event.getPos().immutable();
 
         /*
-         * optional sub-level integration is completely outside AntiESP tracking.
+         * Sable/Aeronautics is completely outside AntiESP tracking.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1844,8 +1852,11 @@ public final class BarrelVisibilityManager {
      */
     @SubscribeEvent
     public void onServerTick(
-            ServerTickEvent.Post event
+            TickEvent.ServerTickEvent event
     ) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
         var players =
                 event.getServer()
                         .getPlayerList()
@@ -1964,10 +1975,10 @@ public final class BarrelVisibilityManager {
                         containerIterator.next();
 
                 /*
-                 * Defensive cleanup for any stale optional sub-level entry
+                 * Defensive cleanup for any stale Sable entry
                  * that might have been inserted before this bypass.
                  */
-                if (SubLevelCompatibility.isInSubLevel(
+                if (SableOreIntegration.isInSubLevel(
                         level,
                         pos
                 )) {
@@ -1983,14 +1994,15 @@ public final class BarrelVisibilityManager {
                 }
 
                 BlockState state =
-                        level.getBlockState(
-                                pos
-                        );
+                        ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+                if (state == null) {
+                    visible.remove(new ContainerKey(level, pos));
+                    containerIterator.remove();
+                    continue;
+                }
 
                 BlockEntity blockEntity =
-                        level.getBlockEntity(
-                                pos
-                        );
+                        ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
                 if (!ProtectedContainerRegistry.isProtectedContainer(
                         state,
@@ -2022,7 +2034,7 @@ public final class BarrelVisibilityManager {
             ServerLevel trackedLevel
     ) {
         return trackedLevel != null
-                && trackedLevel != ((net.minecraft.server.level.ServerLevel) player.level());
+                && trackedLevel != player.serverLevel();
     }
 
     private void clearPlayerTracking(
@@ -2052,9 +2064,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Defensive optional sub-level bypass.
+         * Defensive Sable bypass.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -2145,9 +2157,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Never send AntiESP reveal packets for optional sub-level integration.
+         * Never send AntiESP reveal packets for Sable/Aeronautics.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -2155,14 +2167,13 @@ public final class BarrelVisibilityManager {
         }
 
         BlockState state =
-                level.getBlockState(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+        if (state == null) {
+            return;
+        }
 
         BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 state,
@@ -2202,9 +2213,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Never replace an optional sub-level integration container with AIR.
+         * Never replace a Sable/Aeronautics container with AIR.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {

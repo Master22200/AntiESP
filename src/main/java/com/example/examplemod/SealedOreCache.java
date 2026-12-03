@@ -48,7 +48,7 @@ public final class SealedOreCache {
         }
 
         return isSealed(
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+                player.serverLevel(),
                 orePos
         );
     }
@@ -81,9 +81,11 @@ public final class SealedOreCache {
         }
 
         BlockState oreState =
-                level.getBlockState(immutablePos);
+                ProtectedBlockSanitizer.getLoadedBlockState(level, immutablePos);
 
-        if (!ProtectedBlockSanitizer.isOre(oreState)) {
+        // Sealed-cache probes run from per-tick candidate processing. Never
+        // request a synchronous chunk load when a tracked chunk is unloading.
+        if (oreState == null || !ProtectedBlockSanitizer.isOre(oreState)) {
             return false;
         }
 
@@ -119,10 +121,13 @@ public final class SealedOreCache {
                 getLevelCache(level);
 
         BlockState state =
-                level.getBlockState(immutablePos);
+                ProtectedBlockSanitizer.getLoadedBlockState(level, immutablePos);
 
-        if (!ProtectedBlockSanitizer.isOre(state)) {
-            levelCache.remove(immutablePos);
+        if (state == null || !ProtectedBlockSanitizer.isOre(state)) {
+            levelCache.remove(
+                    immutablePos
+            );
+
             return false;
         }
 
@@ -152,28 +157,35 @@ public final class SealedOreCache {
         }
 
         Map<BlockPos, Boolean> levelCache =
-                CACHE_BY_LEVEL.get(level);
+                CACHE_BY_LEVEL.get(
+                        level
+                );
 
-        if (levelCache == null || levelCache.isEmpty()) {
+        if (levelCache == null
+                || levelCache.isEmpty()) {
             return;
         }
 
         BlockPos immutablePos =
                 changedPos.immutable();
 
-        levelCache.remove(immutablePos);
+        levelCache.remove(
+                immutablePos
+        );
 
-        for (Direction direction : Direction.values()) {
+        for (Direction direction :
+                Direction.values()) {
+
             levelCache.remove(
-                    immutablePos.relative(direction)
+                    immutablePos.relative(
+                            direction
+                    )
             );
         }
     }
 
     /**
-     * Удаляет одну запись. Сейчас используется редко, потому что кэш общий
-     * для всех игроков одного мира; основной lifecycle идёт через
-     * invalidateAround().
+     * Удаляет одну запись.
      */
     public static void remove(
             ServerLevel level,
@@ -184,12 +196,17 @@ public final class SealedOreCache {
         }
 
         Map<BlockPos, Boolean> levelCache =
-                CACHE_BY_LEVEL.get(level);
+                CACHE_BY_LEVEL.get(
+                        level
+                );
 
         if (levelCache != null) {
-            levelCache.remove(pos.immutable());
+            levelCache.remove(
+                    pos.immutable()
+            );
         }
     }
+
 
     /**
      * Полностью очистить cache конкретного мира.
@@ -198,7 +215,9 @@ public final class SealedOreCache {
             ServerLevel level
     ) {
         if (level != null) {
-            CACHE_BY_LEVEL.remove(level);
+            CACHE_BY_LEVEL.remove(
+                    level
+            );
         }
     }
 
@@ -215,14 +234,20 @@ public final class SealedOreCache {
             ServerLevel level,
             BlockPos orePos
     ) {
-        for (Direction direction : Direction.values()) {
+        for (Direction direction :
+                Direction.values()) {
+
             BlockPos neighborPos =
-                    orePos.relative(direction);
+                    orePos.relative(
+                            direction
+                    );
 
             BlockState neighborState =
-                    level.getBlockState(neighborPos);
+                    ProtectedBlockSanitizer.getLoadedBlockState(level, neighborPos);
 
-            if (!isFullVisualOccluder(
+            // An unloaded neighbor cannot prove that an ore is sealed.
+            // Treat it as unsealed and avoid forcing the adjacent chunk in.
+            if (neighborState == null || !isFullVisualOccluder(
                     level,
                     neighborPos,
                     neighborState
@@ -235,8 +260,8 @@ public final class SealedOreCache {
     }
 
     /**
-     * Консервативный тест: сосед должен реально закрывать весь voxel с
-     * соответствующей стороны, а не просто иметь canOcclude()==true.
+     * Консервативный тест: сосед должен реально закрывать весь voxel,
+     * а не просто иметь canOcclude()==true.
      */
     private static boolean isFullVisualOccluder(
             ServerLevel level,

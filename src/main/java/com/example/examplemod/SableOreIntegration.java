@@ -8,28 +8,26 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Dependency-free compatibility seam retained so the core visibility code
- * does not need a broad refactor while optional sub-level integrations are
- * deliberately excluded from the first 1.21.11 port.
+ * Dependency-free no-op compatibility facade for shared AntiESP code.
  *
- * This implementation represents ordinary vanilla world coordinates only.
- * It never loads optional mods and never transforms authoritative positions.
+ * Sable and Aeronautics integrations are intentionally excluded from the
+ * Minecraft 1.20.1 release. Every method therefore preserves ordinary
+ * world coordinates and returns false for sub-level membership.
  */
-public final class SubLevelCompatibility {
+public final class SableOreIntegration {
 
-    private SubLevelCompatibility() {
+    private SableOreIntegration() {
     }
 
     public static boolean isInSubLevel(Level level, BlockPos pos) {
         return false;
     }
 
-    public static boolean isSpecialSubLevelChunk(LevelChunk chunk) {
+    public static boolean isSableSubLevelChunk(LevelChunk chunk) {
         return false;
     }
 
-    public static boolean isInPlayerSpecialSubLevelContext(
-            ServerPlayer player, Level level, BlockPos pos) {
+    public static boolean isInPlayerSableContext(ServerPlayer player, Level level, BlockPos pos) {
         return false;
     }
 
@@ -41,8 +39,7 @@ public final class SubLevelCompatibility {
         return pos == null ? Vec3.ZERO : pos;
     }
 
-    public static double distanceSquared(
-            ServerLevel level, Vec3 eye, BlockPos pos) {
+    public static double distanceSquared(ServerLevel level, Vec3 eye, BlockPos pos) {
         if (eye == null || pos == null) {
             return Double.POSITIVE_INFINITY;
         }

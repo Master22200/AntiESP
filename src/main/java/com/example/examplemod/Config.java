@@ -1,6 +1,6 @@
 package com.example.examplemod;
 
-import net.neoforged.neoforge.common.ModConfigSpec;
+import net.minecraftforge.common.ForgeConfigSpec;
 
 public final class Config {
 
@@ -8,8 +8,8 @@ public final class Config {
         // Utility class.
     }
 
-    private static final ModConfigSpec.Builder BUILDER =
-            new ModConfigSpec.Builder();
+    private static final ForgeConfigSpec.Builder BUILDER =
+            new ForgeConfigSpec.Builder();
 
     /*
      * ContainerGuard configuration.
@@ -19,6 +19,6 @@ public final class Config {
      * This config class remains available for future settings and
      * for the NeoForge common configuration file.
      */
-    public static final ModConfigSpec SPEC =
+    public static final ForgeConfigSpec SPEC =
             BUILDER.build();
 }

@@ -1,7 +1,22 @@
+buildscript {
+    repositories {
+        mavenCentral()
+
+        maven {
+            url = "https://repo.spongepowered.org/repository/maven-public/"
+        }
+    }
+
+    dependencies {
+        classpath "org.spongepowered:mixingradle:0.7-SNAPSHOT"
+    }
+}
+
 plugins {
     id 'java-library'
     id 'maven-publish'
-    id 'net.neoforged.gradle.userdev' version '7.1.39'
+    id 'net.neoforged.gradle' version '[6.0.18,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
 }
 
 tasks.named('wrapper', Wrapper).configure {
@@ -11,102 +26,241 @@ tasks.named('wrapper', Wrapper).configure {
 version = mod_version
 group = mod_group_id
 
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+repositories {
+    mavenCentral()
+
+    maven {
+        url = "https://repo.spongepowered.org/repository/maven-public/"
+    }
+
+    // Create and Ponder artifacts.
+    maven {
+        url = "https://maven.createmod.net"
+    }
+
+    // Registrate artifact required by Create's Forge 1.20.1 setup.
+    maven {
+        url = "https://maven.ithundxr.dev/mirror"
+    }
+}
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+
+    runs {
+        client {
+            /*
+             * Same directory layout as the tested 1.21.1 setup.
+             *
+             * Runtime mods are loaded from:
+             *
+             *     run/client/mods
+             */
+            workingDirectory project.file('run/client')
+
+            /*
+             * Base AntiESP plus optional Create 6.0.8 integration.
+             * Sable and Aeronautics are deliberately not enabled here.
+             */
+
+            /*
+             * Release mods such as Create/Flywheel contain refmaps
+             * generated against SRG mappings. ForgeGradle's development
+             * environment uses official mappings, so remap them here.
+             */
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile',
+                    "${projectDir}/build/createSrgToMcp/output.srg"
+
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            mods {
+                antiesp {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        server {
+            workingDirectory project.file('run')
+
+
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile',
+                    "${projectDir}/build/createSrgToMcp/output.srg"
+
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            mods {
+                antiesp {
+                    source sourceSets.main
+                }
+            }
+
+            args '--nogui'
+        }
+
+        gameTestServer {
+            workingDirectory project.file('run')
+
+
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile',
+                    "${projectDir}/build/createSrgToMcp/output.srg"
+
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            mods {
+                antiesp {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        data {
+            workingDirectory project.file('run')
+
+
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            args '--mod', project.mod_id,
+                    '--all',
+                    '--output', file('src/generated/resources/'),
+                    '--existing', file('src/main/resources/')
+
+            mods {
+                antiesp {
+                    source sourceSets.main
+                }
+            }
+        }
+    }
+}
+
 sourceSets.main.resources {
-    srcDir('src/generated/resources')
+    srcDir 'src/generated/resources'
 
     exclude("**/*.bbmodel")
     exclude("src/generated/**/.cache")
 }
 
-repositories {
-    mavenCentral()
-}
-
-base {
-    archivesName = mod_id
-}
-
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-
-/*
- * Mixin production namespace:
- * NeoForge 21.11 uses Mojang-mapped names for Minecraft classes. AntiESP
- * Mixin targets, injectors, @At targets and accessors therefore declare
- * remap = false. Do not add a legacy ForgeGradle MixinGradle/refmap pipeline.
- * The single core config is registered through [[mixins]] in neoforge.mods.toml.
- */
-
-runs {
-    configureEach {
-        systemProperty 'forge.logging.markers', 'REGISTRIES'
-        systemProperty 'forge.logging.console.level', 'debug'
-
-        workingDirectory project.layout.projectDirectory.dir('run').dir(name)
-
-        modSource project.sourceSets.main
-    }
-
-    client {
-        systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-    }
-
-    server {
-        systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-        argument '--nogui'
-    }
-
-    gameTestServer {
-        systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-    }
-
-    clientData {
-        arguments.addAll(
-                '--mod',
-                project.mod_id,
-                '--all',
-                '--output',
-                file('src/generated/resources/').getAbsolutePath(),
-                '--existing',
-                file('src/main/resources/').getAbsolutePath()
-        )
-    }
-}
-
-configurations {
-    runtimeClasspath.extendsFrom localRuntime
-}
-
 dependencies {
-    implementation "net.neoforged:neoforge:${neo_version}"
+    /*
+     * Minecraft / Forge runtime for 1.20.1.
+     */
+    minecraft "net.neoforged:forge:${neo_version}"
+
+    /*
+     * Create 6.0.8 (1.20.1) is optional at runtime.
+     * The slim classifier omits Create's embedded Jar-in-Jar dependencies.
+     * implementation is required so runClient gets Create from Gradle's mapped
+     * dev classpath. Do not also place the full release Create JAR in
+     * run/client/mods: it would reintroduce bundled Registrate and duplicate
+     * the mapped Registrate dependency below. Create is not bundled into AntiESP.
+     */
+    implementation fg.deobf("com.simibubi.create:create-${minecraft_version}:${create_version}:slim") {
+        transitive = false
+    }
+
+    /*
+     * Ponder is nested in the Create release JAR at runtime, but the nested
+     * artifact uses the release/SRG namespace in this ForgeGradle dev run.
+     * Add the matching deobfuscated Ponder artifact so its own Mixin refmap
+     * and Minecraft field references match the official-mappings workspace.
+     * Create 6.0.8 for MC 1.20.1 uses Ponder 1.0.91.
+     */
+    implementation fg.deobf("net.createmod.ponder:Ponder-Forge-${minecraft_version}:${ponder_version}")
+
+    /*
+     * Registrate is also part of the documented Create 1.20.1 Forge setup.
+     * Resolve it through the matching deobfuscated artifact in the dev run.
+     */
+    implementation fg.deobf("com.tterrag.registrate:Registrate:${registrate_version}")
+
+    /*
+     * Create 6.0.8 bundles Flywheel 1.0.5 as a Jar-in-Jar dependency.
+     * In ForgeGradle/NeoGradle dev runs that nested artifact is discovered
+     * in its SRG namespace, while the development Minecraft classes use
+     * official names. Add the matching deobfuscated runtime artifact so
+     * Forge's unique-mod selection prefers the mapped Flywheel jar.
+     * This is the dependency layout documented by Create for Forge 1.20.1.
+     */
+    compileOnly fg.deobf("dev.engine-room.flywheel:flywheel-forge-api-${minecraft_version}:${flywheel_version}")
+    runtimeOnly fg.deobf("dev.engine-room.flywheel:flywheel-forge-${minecraft_version}:${flywheel_version}")
+
+    /*
+     * Create 6.0.8's slim development artifact intentionally omits its
+     * Jar-in-Jar libraries. Create's own mixins use MixinExtras annotations
+     * and runtime classes such as wrapoperation.Operation. Supply the Forge
+     * runtime implementation explicitly for runClient/runServer.
+     * The common artifact is used by the annotation processor as documented
+     * in Create's Forge 1.20.1 development setup.
+     * The full Create release JAR embeds MixinExtras for end-user installs;
+     * this dependency is not shaded into AntiESP's production JAR.
+     */
+    compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:0.4.1"))
+    implementation("io.github.llamalad7:mixinextras-forge:0.4.1")
+
+    /*
+     * Mixin annotation processor.
+     *
+     * This generates antiesp.refmap.json for both core and Create mixins.
+     */
+    annotationProcessor "org.spongepowered:mixin:0.8.5:processor"
 }
 
 tasks.withType(ProcessResources).configureEach {
     def replaceProperties = [
-            minecraft_version      : minecraft_version,
-            minecraft_version_range: minecraft_version_range,
-
-            neo_version            : neo_version,
-            neo_version_range      : neo_version_range,
-
-            loader_version_range   : loader_version_range,
-
-            mod_id                 : mod_id,
-            mod_name               : mod_name,
-            mod_license            : mod_license,
-            mod_version            : mod_version
+        minecraft_version      : minecraft_version,
+        minecraft_version_range: minecraft_version_range,
+        neo_version            : neo_version,
+        neo_version_range      : neo_version_range,
+        loader_version_range   : loader_version_range,
+        mod_id                 : mod_id,
+        mod_name               : mod_name,
+        mod_license            : mod_license,
+        mod_version            : mod_version
     ]
 
     inputs.properties replaceProperties
 
-    filesMatching(['META-INF/neoforge.mods.toml']) {
+    filesMatching(['META-INF/mods.toml']) {
         expand replaceProperties
     }
+}
+
+/*
+ * Mixin configuration.
+ *
+ * The annotation processor writes:
+ *
+ *     antiesp.refmap.json
+ *
+ * and associates it with the core and optional Create Mixin configs:
+ *
+ *     antiesp.mixins.json
+ *     antiesp.create.mixins.json
+ */
+mixin {
+    add sourceSets.main, "antiesp.refmap.json"
+    config "antiesp.mixins.json"
+    config "antiesp.create.mixins.json"
 }
 
 publishing {
     publications {
         register('mavenJava', MavenPublication) {
-            from components.java
+            artifact jar
         }
     }
 
@@ -121,19 +275,37 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-idea {
-    module {
-        downloadSources = true
-        downloadJavadoc = true
-    }
+/*
+ * Do not allow compileJava cache restoration to hide
+ * annotation-processor changes while we are repairing
+ * the production refmap.
+ */
+tasks.named('compileJava') {
+    outputs.cacheIf { false }
 }
 
-// Include the AntiESP license and third-party notices in the distributable JAR.
+/*
+ * Production AntiESP JAR.
+ *
+ * The base AntiESP and optional Create Mixin configurations are registered.
+ */
 tasks.named('jar', Jar).configure {
+    manifest {
+        attributes(
+            'MixinConfigs': 'antiesp.mixins.json,antiesp.create.mixins.json'
+        )
+    }
+
+    reproducibleFileOrder = true
+    preserveFileTimestamps = false
+
+    // Include the AntiESP license and third-party notices in the distributable JAR.
     from(rootProject.file('LICENSE')) {
         into 'META-INF'
     }
     from(rootProject.file('THIRD-PARTY-NOTICES.md')) {
         into 'META-INF'
     }
+
+    finalizedBy 'reobfJar'
 }

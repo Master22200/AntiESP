@@ -1,8 +1,8 @@
-
 package com.example.examplemod;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +28,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 
-import net.neoforged.neoforge.common.Tags;
+import net.minecraftforge.common.Tags;
 
 public final class PersonalizedChunkSerializer {
 
@@ -36,12 +36,17 @@ public final class PersonalizedChunkSerializer {
     }
 
     /*
-     * Chunk serialization is server-thread work. The registry of Block
-     * instances is effectively stable for the lifetime of the running game,
-     * so this cache avoids repeated tag-membership checks during section scans.
+     * Chunk serialization repeatedly checks the Forge ore tag while copying
+     * section palettes. Tags can change after a datapack reload, so this map
+     * is cleared by TagsUpdatedEvent. ConcurrentHashMap is used because the
+     * integrated-server tag update may arrive on the client thread.
      */
     private static final Map<Block, Boolean> ORE_CLASSIFICATION_CACHE =
-            new HashMap<>();
+            new ConcurrentHashMap<>();
+
+    public static void clearOreClassificationCache() {
+        ORE_CLASSIFICATION_CACHE.clear();
+    }
 
     private record BlockEntityEntry(
             BlockPos pos,
@@ -68,10 +73,12 @@ public final class PersonalizedChunkSerializer {
             ClientboundLevelChunkWithLightPacket packet
     ) {
         /*
-         * optional sub-level integration owns sub-level chunk-space serialization.
-         * AntiESP must not clone or rewrite those sections.
+         * Sable/Aeronautics владеет sub-level chunk-space.
+         *
+         * AntiESP не должен клонировать, маскировать или
+         * пересобирать эти chunk sections.
          */
-        if (SubLevelCompatibility.isSpecialSubLevelChunk(chunk)) {
+        if (SableOreIntegration.isSableSubLevelChunk(chunk)) {
             return;
         }
 
@@ -82,7 +89,9 @@ public final class PersonalizedChunkSerializer {
                 (ClientboundLevelChunkPacketDataAccessor) chunkData;
 
         Map<Integer, List<BlockEntityEntry>> blockEntitiesBySection =
-                indexBlockEntitiesBySection(chunk);
+                indexBlockEntitiesBySection(
+                        chunk
+                );
 
         Map<BlockPos, Boolean> containerVisibilityByPos =
                 new HashMap<>();
@@ -91,7 +100,9 @@ public final class PersonalizedChunkSerializer {
                 ContainerGuard.getOreVisibilityManager();
 
         if (oreManager != null) {
-            oreManager.beginRevealedSnapshotBatch(player);
+            oreManager.beginRevealedSnapshotBatch(
+                    player
+            );
         }
 
         try {
@@ -103,7 +114,11 @@ public final class PersonalizedChunkSerializer {
                             containerVisibilityByPos
                     );
 
-            accessor.setBuffer(serializeSections(sections));
+            accessor.setBuffer(
+                    serializeSections(
+                            sections
+                    )
+            );
 
             filterHiddenContainerBlockEntities(
                     player,
@@ -113,23 +128,36 @@ public final class PersonalizedChunkSerializer {
             );
         } finally {
             if (oreManager != null) {
-                oreManager.endRevealedSnapshotBatch(player);
+                oreManager.endRevealedSnapshotBatch(
+                        player
+                );
             }
         }
     }
 
     private static Map<Integer, List<BlockEntityEntry>>
-    indexBlockEntitiesBySection(LevelChunk chunk) {
+    indexBlockEntitiesBySection(
+            LevelChunk chunk
+    ) {
         Map<Integer, List<BlockEntityEntry>> result =
                 new HashMap<>();
 
-        for (Map.Entry<BlockPos, BlockEntity> entry
-                : chunk.getBlockEntities().entrySet()) {
+        for (Map.Entry<BlockPos, BlockEntity> entry :
+                chunk.getBlockEntities().entrySet()) {
 
-            BlockPos pos = entry.getKey();
-            BlockEntity blockEntity = entry.getValue();
-            BlockState state = chunk.getBlockState(pos);
-            int sectionY = pos.getY() >> 4;
+            BlockPos pos =
+                    entry.getKey();
+
+            BlockEntity blockEntity =
+                    entry.getValue();
+
+            BlockState state =
+                    chunk.getBlockState(
+                            pos
+                    );
+
+            int sectionY =
+                    pos.getY() >> 4;
 
             result.computeIfAbsent(
                     sectionY,
@@ -152,20 +180,27 @@ public final class PersonalizedChunkSerializer {
             Map<Integer, List<BlockEntityEntry>> blockEntitiesBySection,
             Map<BlockPos, Boolean> containerVisibilityByPos
     ) {
-        LevelChunkSection[] sections = chunk.getSections();
+        LevelChunkSection[] sections =
+                chunk.getSections();
 
         List<LevelChunkSection> result =
-                new ArrayList<>(sections.length);
+                new ArrayList<>(
+                        sections.length
+                );
 
         for (int sectionIndex = 0;
                 sectionIndex < sections.length;
                 sectionIndex++) {
 
             int sectionY =
-                    chunk.getSectionYFromSectionIndex(sectionIndex);
+                    chunk.getSectionYFromSectionIndex(
+                            sectionIndex
+                    );
 
             List<BlockEntityEntry> blockEntities =
-                    blockEntitiesBySection.get(sectionY);
+                    blockEntitiesBySection.get(
+                            sectionY
+                    );
 
             result.add(
                     personalizeSection(
@@ -190,7 +225,8 @@ public final class PersonalizedChunkSerializer {
             List<BlockEntityEntry> blockEntities,
             Map<BlockPos, Boolean> containerVisibilityByPos
     ) {
-        if (!sectionNeedsPersonalization(
+        boolean hasOreStates = originalSection.maybeHas(ORE_BLOCK_PREDICATE);
+        if (!hasOreStates && !sectionNeedsPersonalization(
                 originalSection,
                 blockEntities
         )) {
@@ -201,18 +237,11 @@ public final class PersonalizedChunkSerializer {
                 originalSection.getStates();
 
         /*
-         * Do not use PalettedContainer.copy() for a mutable personalized view.
-         * In Minecraft 1.21.1, the copied palette retains the original
-         * container as its PaletteResize callback. If masking introduces a
-         * 17th state into a full 4-bit section palette, the original container
-         * is resized while the copied storage remains 4-bit, causing an
-         * invalid palette index (16 in a 0..15 storage).
-         *
-         * Recreate an independent container and round-trip the palette data
-         * through the packet format. read() rebuilds the palette with this
-         * new container as its resize callback, while preserving the exact
-         * original palette/storage contents. The source container is never
-         * modified.
+         * Build a complete, independently resizable copy of the original
+         * palette/storage before changing any block state. recreate() alone
+         * does not copy positional storage; the packet-format round trip in
+         * copyPalettedContainerForMutation() copies palette entries and all
+         * 4096 packed positions while binding resize callbacks to the copy.
          */
         PalettedContainer<BlockState> copiedStates =
                 copyPalettedContainerForMutation(originalStates);
@@ -239,12 +268,11 @@ public final class PersonalizedChunkSerializer {
                 ContainerGuard.getOreVisibilityManager();
 
         /*
-         * A section can need copying only because it contains protected
-         * containers. Do not scan all 4096 block positions for ores in that
-         * case: maybeHas() checks the section palette and cheaply tells us
-         * whether an ore state is present at all.
+         * A section may need a personalized copy only because it contains a
+         * protected container. In that case skip the 4096-position ore scan
+         * when the original palette contains no ore state.
          */
-        if (originalSection.maybeHas(ORE_BLOCK_PREDICATE)) {
+        if (hasOreStates) {
             copyAndMaskOreBlockStates(
                     context,
                     originalStates,
@@ -252,31 +280,165 @@ public final class PersonalizedChunkSerializer {
             );
         }
 
-        maskContainerBlockEntities(context);
+        maskContainerBlockEntities(
+                context
+        );
 
         /*
-         * The counts must match the final personalized block palette.
-         * Container masking may also have changed block states.
+         * После персонализации counts должны соответствовать
+         * финальному состоянию section.
          */
         copy.recalcBlockCounts();
 
         return copy;
     }
 
+    private static boolean sectionNeedsPersonalization(
+            LevelChunkSection section,
+            List<BlockEntityEntry> blockEntities
+    ) {
+        if (section.maybeHas(CONTAINER_BLOCK_PREDICATE)) {
+            return true;
+        }
+
+        return containsProtectedContainerBlockEntity(blockEntities);
+    }
+
+    private static boolean containsProtectedContainerBlockEntity(
+            List<BlockEntityEntry> blockEntities
+    ) {
+        if (blockEntities == null
+                || blockEntities.isEmpty()) {
+            return false;
+        }
+
+        for (BlockEntityEntry entry :
+                blockEntities) {
+
+            if (ProtectedContainerRegistry.isProtectedContainer(
+                    entry.state(),
+                    entry.blockEntity()
+            )) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static final Predicate<BlockState> ORE_BLOCK_PREDICATE =
+            PersonalizedChunkSerializer::isOreCached;
+
+    private static final Predicate<BlockState> CONTAINER_BLOCK_PREDICATE =
+            ProtectedContainerRegistry::isProtectedContainer;
+
+    private static boolean isOreCached(
+            BlockState state
+    ) {
+        if (state == null) {
+            return false;
+        }
+
+        Block block =
+                state.getBlock();
+
+        Boolean cached =
+                ORE_CLASSIFICATION_CACHE.get(
+                        block
+                );
+
+        if (cached != null) {
+            return cached;
+        }
+
+        boolean result =
+                ProtectedBlockSanitizer.isOre(
+                        state
+                );
+
+        ORE_CLASSIFICATION_CACHE.put(
+                block,
+                result
+        );
+
+        return result;
+    }
+
     /**
-     * Creates an independently resizable copy of a section-state palette.
-     *
-     * PalettedContainer.copy() is unsuitable when the copy may receive new
-     * BlockStates: in 1.21.1 Palette.copy() retains the original container's
-     * resize callback. Recreate + write/read rebuilds the palette so its
-     * resize callback points to the new container.
+     * Scan the source section once to collect ore positions, register them in
+     * one batch, and evaluate their per-player visibility from one snapshot.
+     * The destination palette is already a complete independent copy, so
+     * only hidden ore positions need to be written back.
+     */
+    private static void copyAndMaskOreBlockStates(
+            SectionMaskContext context,
+            PalettedContainer<BlockState> originalStates,
+            OreVisibilityManager oreManager
+    ) {
+        List<BlockPos> orePositions = new ArrayList<>();
+        List<BlockState> oreStates = new ArrayList<>();
+
+        for (int localY = 0; localY < 16; localY++) {
+            for (int localZ = 0; localZ < 16; localZ++) {
+                for (int localX = 0; localX < 16; localX++) {
+                    BlockState sourceState = originalStates.get(localX, localY, localZ);
+                    if (isOreCached(sourceState)) {
+                        orePositions.add(new BlockPos(
+                                context.minX() + localX,
+                                (context.sectionY() << 4) + localY,
+                                context.minZ() + localZ
+                        ));
+                        oreStates.add(sourceState);
+                    }
+                }
+            }
+        }
+
+        if (orePositions.isEmpty()) {
+            return;
+        }
+
+        boolean[] visibleOres;
+        if (oreManager != null) {
+            oreManager.trackOres(context.player(), orePositions);
+            visibleOres = oreManager.isOreVisibleBatch(
+                    context.player(), orePositions, oreStates);
+        } else {
+            visibleOres = new boolean[orePositions.size()];
+        }
+
+        PalettedContainer<BlockState> destinationStates =
+                context.section().getStates();
+        for (int index = 0; index < orePositions.size(); index++) {
+            if (index < visibleOres.length && visibleOres[index]) {
+                continue;
+            }
+
+            BlockPos worldPos = orePositions.get(index);
+            int localX = worldPos.getX() - context.minX();
+            int localY = worldPos.getY() - (context.sectionY() << 4);
+            int localZ = worldPos.getZ() - context.minZ();
+            BlockState sourceState = oreStates.get(index);
+            BlockState replacement = getOreReplacementState(context.chunk(), sourceState);
+
+            if (!replacement.equals(sourceState)) {
+                destinationStates.set(localX, localY, localZ, replacement);
+            }
+        }
+    }
+
+    /**
+     * Make a complete independently-resizable palette copy. In 1.20.1,
+     * recreate() alone creates a fresh container without copying the packed
+     * positional storage. A write/read round trip preserves all palette and
+     * storage data and binds future palette resizes to the new container.
      */
     private static PalettedContainer<BlockState> copyPalettedContainerForMutation(
             PalettedContainer<BlockState> source
     ) {
         PalettedContainer<BlockState> copy = source.recreate();
         FriendlyByteBuf buffer = new FriendlyByteBuf(
-                Unpooled.buffer(source.getSerializedSize())
+                Unpooled.buffer(Math.max(source.getSerializedSize(), 1))
         );
 
         try {
@@ -296,165 +458,24 @@ public final class PersonalizedChunkSerializer {
         }
     }
 
-    private static boolean sectionNeedsPersonalization(
-            LevelChunkSection section,
-            List<BlockEntityEntry> blockEntities
-    ) {
-        if (section.maybeHas(PROTECTED_BLOCK_PREDICATE)) {
-            return true;
-        }
-
-        return containsProtectedContainerBlockEntity(blockEntities);
-    }
-
-    private static boolean containsProtectedContainerBlockEntity(
-            List<BlockEntityEntry> blockEntities
-    ) {
-        if (blockEntities == null || blockEntities.isEmpty()) {
-            return false;
-        }
-
-        for (BlockEntityEntry entry : blockEntities) {
-            if (ProtectedContainerRegistry.isProtectedContainer(
-                    entry.state(),
-                    entry.blockEntity()
-            )) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static final Predicate<BlockState> ORE_BLOCK_PREDICATE =
-            PersonalizedChunkSerializer::isOreCached;
-
-    private static final Predicate<BlockState> PROTECTED_BLOCK_PREDICATE =
-            state ->
-                    ProtectedContainerRegistry.isProtectedContainer(state)
-                            || ORE_BLOCK_PREDICATE.test(state);
-
-    private static boolean isOreCached(BlockState state) {
-        if (state == null) {
-            return false;
-        }
-
-        Block block = state.getBlock();
-        Boolean cached = ORE_CLASSIFICATION_CACHE.get(block);
-
-        if (cached != null) {
-            return cached;
-        }
-
-        boolean result = ProtectedBlockSanitizer.isOre(state);
-        ORE_CLASSIFICATION_CACHE.put(block, result);
-
-        return result;
-    }
-
-    /**
-     * Scan the section once, but only write block states that change.
-     *
-     * The destination begins as a full, independent copy of the original
-     * palette/container. Unchanged positions must not be written again.
-     *
-     * Ore registration and visibility checks still run for every ore block
-     * encountered, preserving the existing AntiESP discovery pipeline.
-     */
-    private static void copyAndMaskOreBlockStates(
-            SectionMaskContext context,
-            PalettedContainer<BlockState> originalStates,
-            OreVisibilityManager oreManager
-    ) {
-        PalettedContainer<BlockState> destinationStates =
-                context.section().getStates();
-
-        List<BlockPos> orePositions = new ArrayList<>();
-        List<BlockState> oreStates = new ArrayList<>();
-
-        for (int localY = 0; localY < 16; localY++) {
-            for (int localZ = 0; localZ < 16; localZ++) {
-                for (int localX = 0; localX < 16; localX++) {
-
-                    BlockState sourceState =
-                            originalStates.get(
-                                    localX,
-                                    localY,
-                                    localZ
-                            );
-
-                    if (sourceState == null) {
-                        destinationStates.set(
-                                localX,
-                                localY,
-                                localZ,
-                                Blocks.AIR.defaultBlockState()
-                        );
-                        continue;
-                    }
-
-                    if (isOreCached(sourceState)) {
-                        orePositions.add(
-                                new BlockPos(
-                                        context.minX() + localX,
-                                        (context.sectionY() << 4) + localY,
-                                        context.minZ() + localZ
-                                )
-                        );
-                        oreStates.add(sourceState);
-                    }
-                }
-            }
-        }
-
-        if (orePositions.isEmpty()) {
-            return;
-        }
-
-        ServerPlayer player = context.player();
-        boolean[] visibleOres;
-        if (oreManager != null) {
-            /*
-             * Register the section's ore positions in one manager operation,
-             * then evaluate their fast visibility state with one shared
-             * player/snapshot lookup. LOS remains tick-budgeted in the
-             * manager and is intentionally not run during serialization.
-             */
-            oreManager.trackOres(player, orePositions);
-            visibleOres = oreManager.isOreVisibleBatch(player, orePositions, oreStates);
-        } else {
-            visibleOres = new boolean[orePositions.size()];
-        }
-
-        for (int index = 0; index < orePositions.size(); index++) {
-            if (visibleOres[index]) {
-                continue;
-            }
-
-            BlockPos worldPos = orePositions.get(index);
-            int localX = worldPos.getX() - context.minX();
-            int localY = worldPos.getY() - (context.sectionY() << 4);
-            int localZ = worldPos.getZ() - context.minZ();
-            BlockState sourceState = oreStates.get(index);
-            BlockState replacement = getOreReplacementState(context.chunk(), sourceState);
-
-            if (!replacement.equals(sourceState)) {
-                destinationStates.set(localX, localY, localZ, replacement);
-            }
-        }
-    }
-
     private static void maskContainerBlockEntities(
             SectionMaskContext context
     ) {
-        List<BlockEntityEntry> blockEntities = context.blockEntities();
+        List<BlockEntityEntry> blockEntities =
+                context.blockEntities();
 
-        if (blockEntities == null || blockEntities.isEmpty()) {
+        if (blockEntities == null
+                || blockEntities.isEmpty()) {
             return;
         }
 
-        for (BlockEntityEntry entry : blockEntities) {
-            maskContainerIfHidden(context, entry);
+        for (BlockEntityEntry entry :
+                blockEntities) {
+
+            maskContainerIfHidden(
+                    context,
+                    entry
+            );
         }
     }
 
@@ -462,9 +483,14 @@ public final class PersonalizedChunkSerializer {
             SectionMaskContext context,
             BlockEntityEntry entry
     ) {
-        BlockPos worldPos = entry.pos();
-        BlockEntity blockEntity = entry.blockEntity();
-        BlockState state = entry.state();
+        BlockPos worldPos =
+                entry.pos();
+
+        BlockEntity blockEntity =
+                entry.blockEntity();
+
+        BlockState state =
+                entry.state();
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 state,
@@ -492,31 +518,37 @@ public final class PersonalizedChunkSerializer {
             LevelChunk chunk,
             BlockState oreState
     ) {
-        if (oreState == null) {
-            return Blocks.STONE.defaultBlockState();
-        }
-
-        if (oreState.is(Tags.Blocks.ORES_IN_GROUND_DEEPSLATE)) {
+        if (oreState.is(
+                Tags.Blocks.ORES_IN_GROUND_DEEPSLATE
+        )) {
             return Blocks.DEEPSLATE.defaultBlockState();
         }
 
-        if (oreState.is(Tags.Blocks.ORES_IN_GROUND_NETHERRACK)) {
+        if (oreState.is(
+                Tags.Blocks.ORES_IN_GROUND_NETHERRACK
+        )) {
             return Blocks.NETHERRACK.defaultBlockState();
         }
 
-        if (oreState.is(Tags.Blocks.ORES_IN_GROUND_STONE)) {
+        if (oreState.is(
+                Tags.Blocks.ORES_IN_GROUND_STONE
+        )) {
             return Blocks.STONE.defaultBlockState();
         }
 
-        return getDimensionFallbackReplacement(chunk);
+        return getDimensionFallbackReplacement(
+                chunk
+        );
     }
 
     private static BlockState getDimensionFallbackReplacement(
             LevelChunk chunk
     ) {
-        Level level = chunk.getLevel();
+        Level level =
+                chunk.getLevel();
 
-        if (level.dimension() == Level.NETHER) {
+        if (level.dimension()
+                == Level.NETHER) {
             return Blocks.NETHERRACK.defaultBlockState();
         }
 
@@ -528,18 +560,24 @@ public final class PersonalizedChunkSerializer {
             BlockPos worldPos,
             BlockState replacement
     ) {
-        int localX = worldPos.getX() - context.minX();
-        int localY = worldPos.getY() - (context.sectionY() << 4);
-        int localZ = worldPos.getZ() - context.minZ();
+        int localX =
+                worldPos.getX()
+                        - context.minX();
 
-        if (!isValidSectionCoordinate(localX, localY, localZ)) {
+        int localY =
+                worldPos.getY()
+                        - (context.sectionY() << 4);
+
+        int localZ =
+                worldPos.getZ()
+                        - context.minZ();
+
+        if (!isValidSectionCoordinate(
+                localX,
+                localY,
+                localZ
+        )) {
             return;
-        }
-
-        BlockState safeReplacement = replacement;
-
-        if (safeReplacement == null) {
-            safeReplacement = Blocks.AIR.defaultBlockState();
         }
 
         context.section()
@@ -548,7 +586,7 @@ public final class PersonalizedChunkSerializer {
                         localX,
                         localY,
                         localZ,
-                        safeReplacement
+                        replacement
                 );
     }
 
@@ -557,9 +595,12 @@ public final class PersonalizedChunkSerializer {
             int localY,
             int localZ
     ) {
-        return localX >= 0 && localX < 16
-                && localY >= 0 && localY < 16
-                && localZ >= 0 && localZ < 16;
+        return localX >= 0
+                && localX < 16
+                && localY >= 0
+                && localY < 16
+                && localZ >= 0
+                && localZ < 16;
     }
 
     private static boolean isContainerVisibleCached(
@@ -567,14 +608,25 @@ public final class PersonalizedChunkSerializer {
             BlockPos pos,
             Map<BlockPos, Boolean> cache
     ) {
-        Boolean cached = cache.get(pos);
+        Boolean cached =
+                cache.get(
+                        pos
+                );
 
         if (cached != null) {
             return cached;
         }
 
-        boolean visible = isContainerVisible(player, pos);
-        cache.put(pos, visible);
+        boolean visible =
+                isContainerVisible(
+                        player,
+                        pos
+                );
+
+        cache.put(
+                pos,
+                visible
+        );
 
         return visible;
     }
@@ -587,24 +639,70 @@ public final class PersonalizedChunkSerializer {
                 ContainerGuard.getBarrelVisibilityManager();
 
         return manager != null
-                && manager.isBarrelVisible(player, pos);
+                && manager.isBarrelVisible(
+                player,
+                pos
+        );
     }
 
+    /**
+     * Сериализует персонализированные sections.
+     *
+     * getSerializedSize() здесь используется ТОЛЬКО как initial
+     * capacity estimate.
+     *
+     * После изменения palette/storage фактический размер может
+     * отличаться от оценки.
+     *
+     * Поэтому maxCapacity не фиксируется на estimatedSize, а
+     * фактический размер берётся из writerIndex().
+     */
     private static byte[] serializeSections(
             List<LevelChunkSection> sections
     ) {
-        int totalSize = calculateSerializedSize(sections);
+        int estimatedSize =
+                calculateSerializedSize(
+                        sections
+                );
 
+        /*
+         * Не ограничиваем maxCapacity estimatedSize.
+         *
+         * FriendlyByteBuf / Netty должен иметь возможность расширить
+         * буфер, если реальный serialized size окажется больше оценки.
+         */
         ByteBuf byteBuf =
-                Unpooled.buffer(totalSize, totalSize);
+                Unpooled.buffer(
+                        Math.max(
+                                estimatedSize,
+                                1
+                        )
+                );
 
-        FriendlyByteBuf buffer = new FriendlyByteBuf(byteBuf);
+        FriendlyByteBuf buffer =
+                new FriendlyByteBuf(
+                        byteBuf
+                );
 
         try {
-            writeSections(sections, buffer);
-            validateSerializedSize(totalSize, buffer.writerIndex());
+            writeSections(
+                    sections,
+                    buffer
+            );
 
-            return copyBytes(buffer, totalSize);
+            /*
+             * КРИТИЧНО:
+             * используем реальный объём записанных данных.
+             *
+             * Никаких expected-size assumptions здесь быть не должно.
+             */
+            int actualSize =
+                    buffer.writerIndex();
+
+            return copyBytes(
+                    buffer,
+                    actualSize
+            );
         } finally {
             buffer.release();
         }
@@ -613,10 +711,14 @@ public final class PersonalizedChunkSerializer {
     private static int calculateSerializedSize(
             List<LevelChunkSection> sections
     ) {
-        int totalSize = 0;
+        int totalSize =
+                0;
 
-        for (LevelChunkSection section : sections) {
-            totalSize += section.getSerializedSize();
+        for (LevelChunkSection section :
+                sections) {
+
+            totalSize +=
+                    section.getSerializedSize();
         }
 
         return totalSize;
@@ -626,20 +728,11 @@ public final class PersonalizedChunkSerializer {
             List<LevelChunkSection> sections,
             FriendlyByteBuf buffer
     ) {
-        for (LevelChunkSection section : sections) {
-            section.write(buffer);
-        }
-    }
+        for (LevelChunkSection section :
+                sections) {
 
-    private static void validateSerializedSize(
-            int expected,
-            int actual
-    ) {
-        if (expected != actual) {
-            throw new IllegalStateException(
-                    "ContainerGuard section serialization size mismatch: "
-                            + "expected=" + expected
-                            + ", actual=" + actual
+            section.write(
+                    buffer
             );
         }
     }
@@ -648,22 +741,38 @@ public final class PersonalizedChunkSerializer {
             FriendlyByteBuf buffer,
             int size
     ) {
-        byte[] result = new byte[size];
-        buffer.getBytes(0, result);
+        byte[] result =
+                new byte[size];
+
+        buffer.getBytes(
+                0,
+                result
+        );
 
         return result;
     }
 
+    /**
+     * Удаляет BlockEntityInfo скрытых защищённых контейнеров.
+     *
+     * Скрытый контейнер на клиенте должен быть:
+     *
+     *     block state = AIR
+     *     block entity = отсутствует
+     */
     private static void filterHiddenContainerBlockEntities(
             ServerPlayer player,
             LevelChunk chunk,
             List<Object> blockEntitiesData,
             Map<BlockPos, Boolean> containerVisibilityByPos
     ) {
-        Iterator<Object> iterator = blockEntitiesData.iterator();
+        Iterator<Object> iterator =
+                blockEntitiesData.iterator();
 
         while (iterator.hasNext()) {
-            Object info = iterator.next();
+
+            Object info =
+                    iterator.next();
 
             if (shouldRemoveBlockEntity(
                     player,
@@ -687,9 +796,21 @@ public final class PersonalizedChunkSerializer {
             return false;
         }
 
-        BlockPos pos = getBlockEntityWorldPosition(chunk, accessor);
-        BlockState state = chunk.getBlockState(pos);
-        BlockEntity blockEntity = chunk.getBlockEntity(pos);
+        BlockPos pos =
+                getBlockEntityWorldPosition(
+                        chunk,
+                        accessor
+                );
+
+        BlockState state =
+                chunk.getBlockState(
+                        pos
+                );
+
+        BlockEntity blockEntity =
+                chunk.getBlockEntity(
+                        pos
+                );
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 state,
@@ -709,15 +830,30 @@ public final class PersonalizedChunkSerializer {
             LevelChunk chunk,
             ClientboundLevelChunkPacketDataBlockEntityInfoAccessor accessor
     ) {
-        int packedXZ = accessor.containerguard$getPackedXZ();
+        int packedXZ =
+                accessor.containerguard$getPackedXZ();
 
-        int localX = (packedXZ >> 4) & 0xF;
-        int localZ = packedXZ & 0xF;
+        int localX =
+                (packedXZ >> 4) & 0xF;
 
-        int worldX = chunk.getPos().getMinBlockX() + localX;
-        int worldZ = chunk.getPos().getMinBlockZ() + localZ;
-        int worldY = accessor.containerguard$getY();
+        int localZ =
+                packedXZ & 0xF;
 
-        return new BlockPos(worldX, worldY, worldZ);
+        int worldX =
+                chunk.getPos().getMinBlockX()
+                        + localX;
+
+        int worldZ =
+                chunk.getPos().getMinBlockZ()
+                        + localZ;
+
+        int worldY =
+                accessor.containerguard$getY();
+
+        return new BlockPos(
+                worldX,
+                worldY,
+                worldZ
+        );
     }
 }

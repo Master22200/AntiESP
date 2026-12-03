@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.example.examplemod.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "antiesp.refmap.json",
+  "mixins": [
+    "CreateContraptionMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

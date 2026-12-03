@@ -1,0 +1,28 @@
+Исправление запуска Create Mixin для AntiESP 1.20.1
+
+Причина падения из runClient:
+В запуск передавалась лишняя ручная строка:
+  -mixin.config=antiesp.mixins.json,antiesp.create.mixins.json
+
+При этом MixinGradle уже автоматически добавляет каждую конфигурацию
+отдельно через:
+  --mixin.config antiesp.mixins.json
+  --mixin.config antiesp.create.mixins.json
+
+Из-за ручной comma-joined строки Mixin пытался открыть ресурс с буквальным
+именем antiesp.mixins.json,antiesp.create.mixins.json и останавливался
+до загрузки Minecraft.
+
+Что исправлено:
+- Удалены четыре ручные args "-mixin.config=..." из client/server/gameTest/data.
+- Сохранены обе строки config в блоке mixin { ... }.
+- Manifest по-прежнему регистрирует обе конфигурации через MixinConfigs CSV.
+- Create остаётся optional; Sable/Aeronautics не включались.
+
+Проверка после распаковки:
+  .\gradlew.bat --no-daemon --no-configuration-cache clean build
+  .\gradlew.bat --no-daemon --no-configuration-cache runClient
+
+Ожидаемый запускной аргумент должен содержать отдельные пары --mixin.config
+для antiesp.mixins.json и antiesp.create.mixins.json и НЕ должен содержать
+строку -mixin.config=antiesp.mixins.json,antiesp.create.mixins.json.

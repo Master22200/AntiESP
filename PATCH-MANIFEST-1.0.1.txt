@@ -1,0 +1,20 @@
+AntiESP 1.20.1 optimization transfer (candidate for 1.0.1)
+
+Changed runtime source files:
+- src/main/java/com/example/examplemod/OreVisibilityManager.java
+- src/main/java/com/example/examplemod/PersonalizedChunkSerializer.java
+
+Added support files:
+- apply-optimization-patch.ps1
+- scripts/verify-optimization-transfer.py
+- OPTIMIZATION-TRANSFER-1.0.1-RU.md
+
+Preserved, not modified by this patch:
+- CreateContraptionIntegration.java
+- mixin/CreateContraptionMixin.java
+- HiddenOreMiningGuard.java
+- Container guards and network mixins
+- LOS samples, radius, view cone and per-tick budgets
+- SealedOreCache and loaded-chunk-only sanitizer path
+
+The mod_version property remains 1.0.0. Do not publish as 1.0.1 until Gradle build and game tests pass.

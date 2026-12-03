@@ -6,75 +6,132 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.PlayerChunkSender;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-import net.neoforged.neoforge.event.EventHooks;
-
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Replaces vanilla chunk sending with a player-specific
- * personalized chunk packet.
+ * Minecraft 1.20.1 initial chunk personalization bridge.
  *
- * The actual server-side chunk is never modified.
+ * Exact vanilla path:
+ *
+ *     ChunkMap.playerLoadedChunk(...)
+ *          -> ServerPlayer.trackChunk(ChunkPos, Packet)
+ *          -> ServerGamePacketListenerImpl.send(Packet)
+ *
+ * Instead of redirecting an invocation inside ChunkMap, we intercept
+ * ServerPlayer.trackChunk() directly.
+ *
+ * This guarantees that the packet is personalized immediately before
+ * it reaches the player's connection.
+ *
+ * IMPORTANT:
+ * The packet passed to trackChunk() may be shared/reused by ChunkMap.
+ * Therefore it is NEVER modified in place.
+ *
+ * For an initial chunk packet we construct a fresh
+ * ClientboundLevelChunkWithLightPacket from the authoritative LevelChunk,
+ * personalize that packet for this specific player, cancel vanilla
+ * trackChunk(), and send only the personalized packet.
  */
-@Mixin(value = PlayerChunkSender.class, remap = false)
+@Mixin(ServerPlayer.class)
 public class PlayerChunkSenderMixin {
+
+    private static final Logger LOGGER =
+            LogManager.getLogger("AntiESP");
+
+    /**
+     * Temporary diagnostic counter.
+     *
+     * Only the first few initial chunk interceptions are logged, so
+     * the log is not flooded when a player receives many chunks.
+     */
+    private static final AtomicInteger DEBUG_LOG_COUNT =
+            new AtomicInteger();
 
     private PlayerChunkSenderMixin() {
     }
 
-    /**
-     * Redirect the vanilla chunk-send operation so that
-     * ContainerGuard can personalize the packet for the
-     * specific player receiving it.
-     *
-     * Important:
-     *
-     * NeoForge's vanilla path does not send the raw
-     * ClientboundLevelChunkWithLightPacket directly.
-     *
-     * It first passes the packet through the chunk's
-     * AuxiliaryLightManager, which wraps the chunk packet
-     * together with AuxiliaryLightDataPayload when auxiliary
-     * light entries exist.
-     *
-     * We must preserve that behavior or mods using
-     * AuxiliaryLightManager will lose their auxiliary-light
-     * synchronization on initial chunk load.
-     */
-    @Redirect(
-            method = "sendNextChunks(Lnet/minecraft/server/level/ServerPlayer;)V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/server/network/PlayerChunkSender;sendChunk(Lnet/minecraft/server/network/ServerGamePacketListenerImpl;Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/chunk/LevelChunk;)V",
-                    remap = false
-            ),
-            remap = false
+    @Inject(
+            method =
+                    "trackChunk("
+                            + "Lnet/minecraft/world/level/ChunkPos;"
+                            + "Lnet/minecraft/network/protocol/Packet;"
+                            + ")V",
+            at = @At("HEAD"),
+            cancellable = true,
+            require = 1
     )
-    private static void containerguardSendPersonalizedChunk(
-            ServerGamePacketListenerImpl packetListener,
-            ServerLevel level,
-            LevelChunk chunk
+    private void antiesp$trackChunk(
+            ChunkPos chunkPos,
+            Packet<?> packet,
+            CallbackInfo ci
     ) {
+        /*
+         * Only initial full chunk packets are personalized here.
+         * All other packets retain vanilla behavior.
+         */
+        if (!(packet instanceof ClientboundLevelChunkWithLightPacket)) {
+            return;
+        }
+
         ServerPlayer player =
-                packetListener.player;
+                (ServerPlayer) (Object) this;
+
+        ServerLevel level =
+                player.serverLevel();
 
         /*
-         * Create the normal vanilla chunk + vanilla light packet.
-         *
-         * At this stage both:
-         *
-         *     chunkData
-         *     lightData
-         *
-         * still represent the authoritative server state.
+         * The chunk should already be loaded because trackChunk() is
+         * called by ChunkMap after the chunk is available.
          */
-        ClientboundLevelChunkWithLightPacket packet =
+        LevelChunk chunk =
+                level.getChunk(
+                        chunkPos.x,
+                        chunkPos.z
+                );
+
+        /*
+         * Diagnostic logging.
+         *
+         * This is deliberately limited to the first five intercepted
+         * chunk packets. It lets us prove that this bridge is actually
+         * executing in the running game.
+         */
+        int debugIndex =
+                DEBUG_LOG_COUNT.getAndIncrement();
+
+        if (debugIndex < 5) {
+            LOGGER.info(
+                    "[AntiESP] initial chunk bridge ACTIVE: player={}, chunk=({}, {})",
+                    player.getGameProfile().getName(),
+                    chunkPos.x,
+                    chunkPos.z
+            );
+        }
+
+        /*
+         * Recreate the packet from the authoritative server chunk.
+         *
+         * This matches the 1.20.1 vanilla construction used by
+         * ChunkMap.playerLoadedChunk():
+         *
+         * new ClientboundLevelChunkWithLightPacket(
+         *     chunk,
+         *     level.getLightEngine(),
+         *     null,
+         *     null
+         * )
+         */
+        ClientboundLevelChunkWithLightPacket personalizedPacket =
                 new ClientboundLevelChunkWithLightPacket(
                         chunk,
                         level.getLightEngine(),
@@ -83,65 +140,29 @@ public class PlayerChunkSenderMixin {
                 );
 
         /*
-         * Personalize only the block/chunk data intended for
-         * this particular player.
+         * Personalize ONLY this player's copy.
          *
-         * The actual server-side chunk is never modified.
-         *
-         * Future player-specific vanilla light personalization
-         * will also happen here, before the NeoForge auxiliary
-         * light wrapper is applied.
+         * The authoritative server LevelChunk is not modified.
          */
         PersonalizedChunkSerializer.personalize(
                 player,
                 chunk,
-                packet
+                personalizedPacket
         );
 
         /*
-         * IMPORTANT:
+         * Cancel the original vanilla trackChunk().
          *
-         * Preserve the exact NeoForge auxiliary-light path used
-         * by vanilla PlayerChunkSender.
-         *
-         * LevelChunkAuxiliaryLightManager.sendLightDataTo(...)
-         * does not mutate the chunk packet. It returns either
-         * a bundle containing:
-         *
-         *     1. ClientboundLevelChunkWithLightPacket
-         *     2. AuxiliaryLightDataPayload
-         *
-         * or the corresponding packet structure for the chunk.
-         *
-         * Skipping this call would silently remove NeoForge
-         * auxiliary-light synchronization for the receiving client.
+         * Without this, vanilla would also send the original packet,
+         * defeating the whole purpose of the bridge.
          */
-        Packet<?> finalPacket =
-                chunk.getAuxLightManager(
-                        chunk.getPos()
-                ).sendLightDataTo(
-                        packet
-                );
+        ci.cancel();
 
         /*
-         * Send the final player-specific packet.
-         *
-         * This deliberately sends the result of sendLightDataTo()
-         * instead of the raw chunk packet.
+         * Send only the personalized packet.
          */
-        packetListener.send(
-                finalPacket
-        );
-
-        /*
-         * Preserve the NeoForge chunk-sent event.
-         *
-         * This is required by our container tracking system.
-         */
-        EventHooks.fireChunkSent(
-                player,
-                chunk,
-                level
+        player.connection.send(
+                personalizedPacket
         );
     }
 }

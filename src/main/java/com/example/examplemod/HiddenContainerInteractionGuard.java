@@ -7,8 +7,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 
 public final class HiddenContainerInteractionGuard {
 
@@ -24,11 +24,11 @@ public final class HiddenContainerInteractionGuard {
         BlockPos pos = event.getPos();
 
         /*
-         * optional sub-level owns interaction routing inside the player's current
+         * Sable owns interaction routing inside the player's current
          * tracking/vehicle sub-level. Do not run the ordinary-world
          * AntiESP container guard there.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -37,14 +37,18 @@ public final class HiddenContainerInteractionGuard {
         }
 
         BlockState state =
-                level.getBlockState(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+
+        // An interaction on an unloaded chunk must not make the guard
+        // synchronously request that chunk. Vanilla cannot use it either.
+        if (state == null) {
+            event.setCancellationResult(InteractionResult.FAIL);
+            event.setCanceled(true);
+            return;
+        }
 
         BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 state,

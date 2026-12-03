@@ -3,7 +3,7 @@ package com.example.examplemod;
 import java.util.Locale;
 
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -11,7 +11,6 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
-import net.minecraft.world.level.block.entity.vault.VaultBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -116,9 +115,6 @@ public final class ProtectedContainerRegistry {
          * VaultBlockEntity is a standalone BlockEntity hierarchy and
          * therefore must be explicitly recognized.
          */
-        if (blockEntity instanceof VaultBlockEntity) {
-            return true;
-        }
 
         /*
          * ============================================================
@@ -133,7 +129,6 @@ public final class ProtectedContainerRegistry {
                 || state.is(Blocks.CHEST)
                 || state.is(Blocks.TRAPPED_CHEST)
                 || state.is(Blocks.ENDER_CHEST)
-                || state.is(Blocks.VAULT)
                 || state.getBlock() instanceof ShulkerBoxBlock) {
             return true;
         }
@@ -179,7 +174,6 @@ public final class ProtectedContainerRegistry {
                 || state.is(Blocks.TRAPPED_CHEST)
                 || state.is(Blocks.BARREL)
                 || state.is(Blocks.ENDER_CHEST)
-                || state.is(Blocks.VAULT)
                 || state.getBlock() instanceof ShulkerBoxBlock) {
 
             return true;
@@ -190,7 +184,7 @@ public final class ProtectedContainerRegistry {
          * Generic registry-name detection
          * ------------------------------------------------------------
          */
-        Identifier blockId =
+        ResourceLocation blockId =
                 BuiltInRegistries.BLOCK.getKey(
                         state.getBlock()
                 );
@@ -240,7 +234,7 @@ public final class ProtectedContainerRegistry {
          * ironchest:iron_chest
          * ironchest:gold_chest
          */
-        Identifier blockId =
+        ResourceLocation blockId =
                 BuiltInRegistries.BLOCK.getKey(
                         state.getBlock()
                 );
@@ -261,7 +255,7 @@ public final class ProtectedContainerRegistry {
          */
         if (blockEntity != null) {
 
-            Identifier blockEntityId =
+            ResourceLocation blockEntityId =
                     BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(
                             blockEntity.getType()
                     );
@@ -284,7 +278,7 @@ public final class ProtectedContainerRegistry {
      * protocol identifiers and must not depend on the host locale.
      */
     private static boolean isContainerRegistryName(
-            Identifier id
+            ResourceLocation id
     ) {
         if (id == null) {
             return false;

@@ -1,6 +1,7 @@
 package com.example.examplemod.mixin;
 
 import com.example.examplemod.HiddenContainerMiningGuard;
+import com.example.examplemod.HiddenOreMiningGuard;
 
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -10,15 +11,14 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value = ServerGamePacketListenerImpl.class, remap = false)
+@Mixin(ServerGamePacketListenerImpl.class)
 public class ServerGamePacketListenerImplMixin {
 
     @Inject(
             method =
                     "handlePlayerAction(Lnet/minecraft/network/protocol/game/ServerboundPlayerActionPacket;)V",
-            at = @At(value = "HEAD", remap = false),
-            cancellable = true,
-            remap = false
+            at = @At("HEAD"),
+            cancellable = true
     )
     private void antiespBlockHiddenContainerMining(
             ServerboundPlayerActionPacket packet,
@@ -33,21 +33,27 @@ public class ServerGamePacketListenerImplMixin {
             return;
         }
 
-        if (!HiddenContainerMiningGuard.isHiddenContainer(
+        if (HiddenContainerMiningGuard.isHiddenContainer(
                 listener.player,
                 packet.getPos()
         )) {
+            // Hidden containers are never mined through direct action packets.
+            ci.cancel();
             return;
         }
 
-        /*
-         * Block direct mining packets against a hidden container.
-         *
-         * This protects against clients that manually send
-         * ServerboundPlayerActionPacket instead of relying on the
-         * normal client interaction flow.
-         */
-        ci.cancel();
+        if (HiddenOreMiningGuard.isHiddenOre(
+                listener.player,
+                packet.getPos()
+        )) {
+            // The client may call the masked ore a stone/deepslate block,
+            // but the authoritative server state is still the real ore.
+            ci.cancel();
+            HiddenOreMiningGuard.resendPersonalizedState(
+                    listener.player,
+                    packet.getPos()
+            );
+        }
     }
 
     private static boolean isMiningAction(

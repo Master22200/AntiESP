@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-import net.neoforged.neoforge.common.Tags;
+import net.minecraftforge.common.Tags;
 
 public final class ProtectedBlockSanitizer {
 
@@ -44,9 +44,9 @@ public final class ProtectedBlockSanitizer {
             return null;
         }
 
-        Level level = ((net.minecraft.server.level.ServerLevel) player.level());
+        Level level = player.serverLevel();
 
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -102,11 +102,11 @@ public final class ProtectedBlockSanitizer {
         boolean packetIsOre = isOre(packetState);
 
         /*
-         * optional sub-level disassembly handoff.
+         * Sable disassembly handoff.
          */
         if (serverIsOre
                 && packetIsOre
-                && handlePossibleSpecialSubLevelRestore(
+                && handlePossibleSableRestore(
                         player,
                         pos,
                         packetState
@@ -157,7 +157,7 @@ public final class ProtectedBlockSanitizer {
         );
     }
 
-    private static boolean handlePossibleSpecialSubLevelRestore(
+    private static boolean handlePossibleSableRestore(
             ServerPlayer player,
             BlockPos pos,
             BlockState packetState
@@ -166,7 +166,7 @@ public final class ProtectedBlockSanitizer {
                 ContainerGuard.getOreVisibilityManager();
 
         return manager != null
-                && manager.handlePossibleSpecialSubLevelRestore(
+                && manager.handlePossibleSableRestore(
                         player,
                         pos,
                         packetState
@@ -243,7 +243,7 @@ public final class ProtectedBlockSanitizer {
     /**
      * Returns an already-loaded server chunk without requesting a chunk load.
      */
-    private static LevelChunk getLoadedChunk(
+    public static LevelChunk getLoadedChunk(
             Level level,
             BlockPos pos
     ) {
@@ -255,6 +255,26 @@ public final class ProtectedBlockSanitizer {
                 pos.getX() >> 4,
                 pos.getZ() >> 4
         );
+    }
+
+    /**
+     * Reads a block only from a chunk that is already loaded.
+     * Returns null when the position is outside the currently loaded set.
+     * Never requests a chunk load.
+     */
+    public static BlockState getLoadedBlockState(Level level, BlockPos pos) {
+        LevelChunk chunk = getLoadedChunk(level, pos);
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
+    /**
+     * Reads a block entity only from a chunk that is already loaded.
+     * Returns null when the position is outside the currently loaded set.
+     * Never requests a chunk load.
+     */
+    public static BlockEntity getLoadedBlockEntity(Level level, BlockPos pos) {
+        LevelChunk chunk = getLoadedChunk(level, pos);
+        return chunk == null ? null : chunk.getBlockEntity(pos);
     }
 
     /**
@@ -411,9 +431,9 @@ public final class ProtectedBlockSanitizer {
             return false;
         }
 
-        Level level = ((net.minecraft.server.level.ServerLevel) player.level());
+        Level level = player.serverLevel();
 
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -498,6 +518,40 @@ public final class ProtectedBlockSanitizer {
                 || !manager.isOreVisible(player, pos);
     }
 
+
+    /**
+     * Block-event packets can trigger container animations and sounds.
+     * Resolve only from an already-loaded chunk; while a chunk is unloading,
+     * fail closed and suppress the event rather than forcing a chunk lookup.
+     */
+    public static boolean shouldSuppressBlockEvent(
+            ServerPlayer player,
+            BlockPos pos
+    ) {
+        if (player == null || pos == null) {
+            return true;
+        }
+
+        Level level = player.serverLevel();
+        if (SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
+            return false;
+        }
+
+        LevelChunk loadedChunk = getLoadedChunk(level, pos);
+        if (loadedChunk == null) {
+            return true;
+        }
+
+        BlockState serverState = loadedChunk.getBlockState(pos);
+        BlockEntity blockEntity = loadedChunk.getBlockEntity(pos);
+        if (!ProtectedContainerRegistry.isProtectedContainer(serverState, blockEntity)) {
+            return false;
+        }
+
+        BarrelVisibilityManager manager = ContainerGuard.getBarrelVisibilityManager();
+        return manager == null || !manager.isBarrelVisible(player, pos);
+    }
+
     /**
      * Sanitizes a BlockEntityData packet independently from the current
      * server BlockEntity instance.
@@ -516,9 +570,9 @@ public final class ProtectedBlockSanitizer {
             return false;
         }
 
-        Level level = ((net.minecraft.server.level.ServerLevel) player.level());
+        Level level = player.serverLevel();
 
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -532,7 +586,12 @@ public final class ProtectedBlockSanitizer {
         LevelChunk loadedChunk = getLoadedChunk(level, pos);
 
         if (loadedChunk == null) {
-            return packetIsContainer;
+            /*
+             * The packet cannot be tied to an authoritative loaded block.
+             * Fail closed during chunk unload instead of trusting a possibly
+             * unknown modded BlockEntityType.
+             */
+            return true;
         }
 
         BlockState serverState = loadedChunk.getBlockState(pos);

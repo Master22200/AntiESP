@@ -1,0 +1,45 @@
+name: Build AntiESP 1.20.1
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Clean build
+        run: ./gradlew --no-daemon --no-configuration-cache clean build
+
+      - name: Verify release artifact
+        shell: pwsh
+        run: ./scripts/verify-release.ps1
+
+      - name: Verify Create integration
+        shell: pwsh
+        run: ./scripts/verify-create-integration.ps1
+
+      - name: Verify optimization transfer
+        run: python3 ./scripts/verify-optimization-transfer.py
+
+      - name: Upload production JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiESP-Minecraft-1.20.1-Forge-1.0.0
+          path: build/libs/antiesp-1.0.0.jar
+          if-no-files-found: error

@@ -6,10 +6,12 @@ import com.mojang.logging.LogUtils;
 
 import net.minecraft.server.level.ServerPlayer;
 
-import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.common.Mod;
+import net.minecraftforge.fml.ModContainer;
+import net.minecraftforge.fml.common.Mod;
 
-import net.neoforged.neoforge.common.NeoForge;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.TagsUpdatedEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 @Mod(ContainerGuard.MODID)
 public class ContainerGuard {
@@ -42,29 +44,40 @@ public class ContainerGuard {
     @SuppressWarnings("java:S1118")
     public ContainerGuard(ModContainer modContainer) {
 
-        NeoForge.EVENT_BUS.register(
+        MinecraftForge.EVENT_BUS.register(this);
+
+        MinecraftForge.EVENT_BUS.register(
                 BARREL_VISIBILITY_MANAGER
         );
 
-        NeoForge.EVENT_BUS.register(
+        MinecraftForge.EVENT_BUS.register(
                 ORE_VISIBILITY_MANAGER
         );
 
-        NeoForge.EVENT_BUS.register(
+        MinecraftForge.EVENT_BUS.register(
                 PLAYER_ORE_PLACEMENT_HANDLER
         );
 
-        NeoForge.EVENT_BUS.register(
+        MinecraftForge.EVENT_BUS.register(
                 HIDDEN_CONTAINER_INTERACTION_GUARD
         );
 
-        NeoForge.EVENT_BUS.register(
+        MinecraftForge.EVENT_BUS.register(
                 HIDDEN_CONTAINER_MINING_GUARD
         );
 
         LOGGER.info(
                 "ContainerGuard initialized"
         );
+    }
+
+
+    @SubscribeEvent
+    public void onTagsUpdated(TagsUpdatedEvent event) {
+        if (event.getUpdateCause() == TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD) {
+            PersonalizedChunkSerializer.clearOreClassificationCache();
+            LOGGER.info("[AntiESP] Cleared ore classification cache after datapack tag reload");
+        }
     }
 
     public static BarrelVisibilityManager getBarrelVisibilityManager() {

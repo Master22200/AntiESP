@@ -1,17 +1,5 @@
-﻿* text=auto
-
-*.java text eol=lf
-*.gradle text eol=lf
-*.properties text eol=lf
-*.json text eol=lf
-*.toml text eol=lf
-*.mcmeta text eol=lf
-*.md text eol=lf
-*.ps1 text eol=lf
-*.bat text eol=crlf
-*.cmd text eol=crlf
-
-*.jar binary
-*.zip binary
-*.png binary
-*.jpg binary
+# Disable autocrlf on generated files, they always generate with LF
+# Add any extra files or paths here to make git stop saying they
+# are changed when only line endings change.
+src/generated/**/.cache/* text eol=lf
+src/generated/**/*.json text eol=lf

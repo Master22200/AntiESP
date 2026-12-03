@@ -10,10 +10,14 @@ import com.example.examplemod.ParticleSanitizer;
 import com.example.examplemod.ProtectedBlockSanitizer;
 import com.example.examplemod.ProtectedContainerRegistry;
 import com.example.examplemod.SoundSanitizer;
-import com.example.examplemod.SubLevelCompatibility;
+import com.example.examplemod.SableOreIntegration;
+
+import io.netty.buffer.Unpooled;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
@@ -26,7 +30,6 @@ import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -36,7 +39,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value = ServerCommonPacketListenerImpl.class, remap = false)
+@Mixin(ServerGamePacketListenerImpl.class)
 public class ServerCommonPacketListenerImplMixin {
 
     /*
@@ -53,9 +56,8 @@ public class ServerCommonPacketListenerImplMixin {
 
     @Inject(
             method = "send(Lnet/minecraft/network/protocol/Packet;)V",
-            at = @At(value = "HEAD", remap = false),
-            cancellable = true,
-            remap = false
+            at = @At("HEAD"),
+            cancellable = true
     )
     @SuppressWarnings("java:S1905")
     private void filterProtectedPacket(
@@ -189,7 +191,7 @@ public class ServerCommonPacketListenerImplMixin {
             ServerGamePacketListenerImpl listener,
             ClientboundBundlePacket bundlePacket
     ) {
-        List<Packet<? super ClientGamePacketListener>> sanitizedPackets =
+        List<Packet<ClientGamePacketListener>> sanitizedPackets =
                 new ArrayList<>();
 
         boolean changed =
@@ -230,26 +232,26 @@ public class ServerCommonPacketListenerImplMixin {
     }
 
     @SuppressWarnings("unchecked")
-    private Packet<? super ClientGamePacketListener> castClientPacket(
+    private Packet<ClientGamePacketListener> castClientPacket(
             Packet<?> packet
     ) {
-        return (Packet<? super ClientGamePacketListener>) packet;
+        return (Packet<ClientGamePacketListener>) packet;
     }
 
     /**
      * Returns true when AntiESP must completely ignore this
-     * block position because optional sub-level integration owns it.
+     * block position because Sable/Aeronautics owns it.
      *
      * The check intentionally covers both:
      *
-     * 1. an actual non-vanilla sub-level position;
-     * 2. the player's current special sub-level context.
+     * 1. an actual Sable sub-level position;
+     * 2. the player's current tracking/vehicle Sable context.
      *
      * The second case is important for the physical representation
      * of a moving assembly where the packet position can already be
      * expressed in the parent world's visible coordinate space.
      */
-    private boolean isSpecialSubLevelContext(
+    private boolean isSableContext(
             ServerGamePacketListenerImpl listener,
             BlockPos pos
     ) {
@@ -263,55 +265,15 @@ public class ServerCommonPacketListenerImplMixin {
                 listener;
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) packetListener.player.level());
+                packetListener.player.serverLevel();
 
-        return SubLevelCompatibility.isInSubLevel(
+        return SableOreIntegration.isInSubLevel(
                 level,
                 pos
-        ) || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        ) || SableOreIntegration.isInPlayerSableContext(
                 packetListener.player,
                 level,
                 pos
-        );
-    }
-
-    /**
-     * Checks the packet target using ServerChunkCache.getChunkNow().
-     * This method NEVER forces a chunk load.
-     *
-     * It is intentionally used at the packet boundary before any
-     * ProtectedBlockSanitizer/visibility call that may inspect server
-     * block state.
-     */
-    private boolean isTargetChunkLoaded(
-            ServerLevel level,
-            BlockPos pos
-    ) {
-        if (level == null || pos == null) {
-            return false;
-        }
-
-        return level.getChunkSource().getChunkNow(
-                pos.getX() >> 4,
-                pos.getZ() >> 4
-        ) != null;
-    }
-
-    /**
-     * Conservative packet-only fallback for a BlockUpdatePacket when
-     * the target chunk is already leaving the loaded set.
-     *
-     * We deliberately do not call any visibility manager here because
-     * those managers are allowed to consult authoritative world state,
-     * and that state must not be obtained by a synchronous chunk load.
-     */
-    private BlockState sanitizePacketStateWithoutChunk(
-            ServerLevel level,
-            BlockState packetState
-    ) {
-        return ProtectedBlockSanitizer.sanitizeWithoutServerState(
-                level,
-                packetState
         );
     }
 
@@ -323,7 +285,7 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * optional sub-level / Physical Form owns this block update.
+         * Sable / Physical Form owns this block update.
          *
          * Never pass the packet through ProtectedBlockSanitizer.
          *
@@ -333,44 +295,18 @@ public class ServerCommonPacketListenerImplMixin {
          *
          * while the structure is in Physical Form.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
             return packet;
         }
 
-        ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
-
-        BlockState packetState =
-                packet.getBlockState();
-
-        if (!isTargetChunkLoaded(
-                level,
-                pos
-        )) {
-            BlockState replacement =
-                    sanitizePacketStateWithoutChunk(
-                            level,
-                            packetState
-                    );
-
-            if (replacement == null) {
-                return packet;
-            }
-
-            return new ClientboundBlockUpdatePacket(
-                    pos,
-                    replacement
-            );
-        }
-
         BlockState replacement =
                 ProtectedBlockSanitizer.sanitize(
                         listener.player,
                         pos,
-                        packetState
+                        packet.getBlockState()
                 );
 
         if (replacement == null) {
@@ -384,126 +320,133 @@ public class ServerCommonPacketListenerImplMixin {
     }
 
     /**
-     * Sanitizes a SectionBlocksUpdatePacket without invoking its private
-     * wire codec constructor.
+     * Sanitizes SectionBlocksUpdatePacket using copy-on-write.
      *
-     * NeoForge exposes the decode constructor and write method
-     * as private, so reconstructing this packet through FriendlyByteBuf is
-     * not valid from ordinary mod code. When a replacement is required,
-     * convert the section update into a Bundle of ordinary BlockUpdate
-     * packets. When no replacement is required, preserve the original
-     * SectionBlocksUpdatePacket unchanged.
+     * The original packet is NEVER modified.
+     *
+     * Sable positions remain completely untouched.
      */
     private Packet<?> sanitizeSectionBlocksUpdatePacket(
             ServerGamePacketListenerImpl listener,
             ClientboundSectionBlocksUpdatePacket packet
     ) {
-        List<BlockPos> updatePositions =
-                new ArrayList<>();
+        ClientboundSectionBlocksUpdatePacketAccessor accessor =
+                (ClientboundSectionBlocksUpdatePacketAccessor) packet;
 
-        List<BlockState> updateStates =
-                new ArrayList<>();
+        SectionPos sectionPos =
+                accessor.containerguard$getSectionPos();
 
-        boolean[] changed =
-                new boolean[] { false };
+        short[] positions =
+                accessor.containerguard$getPositions();
 
-        ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+        BlockState[] originalStates =
+                accessor.containerguard$getStates();
 
-        packet.runUpdates((updatePos, originalState) -> {
-            BlockPos immutablePos =
-                    updatePos.immutable();
+        int count =
+                Math.min(
+                        positions.length,
+                        originalStates.length
+                );
 
-            BlockState replacement =
-                    originalState;
+        ClientboundSectionBlocksUpdatePacket sanitizedPacket =
+                null;
+
+        BlockState[] sanitizedStates =
+                null;
+
+        for (int index = 0;
+                index < count;
+                index++) {
+
+            BlockPos pos =
+                    sectionPos.relativeToBlockPos(
+                            positions[index]
+                    );
 
             /*
-             * optional sub-level / Physical Form owns these block updates.
-             * Preserve them exactly as emitted by the optional sub-level subsystem.
+             * Sable / Physical Form block updates are authoritative
+             * and must not enter the ordinary AntiESP sanitizer.
              */
-            if (!isSpecialSubLevelContext(
+            if (isSableContext(
                     listener,
-                    immutablePos
+                    pos
             )) {
+                continue;
+            }
 
-                if (isTargetChunkLoaded(
-                        level,
-                        immutablePos
-                )) {
-                    BlockState sanitized =
-                            ProtectedBlockSanitizer.sanitize(
-                                    listener.player,
-                                    immutablePos,
-                                    originalState
-                            );
+            BlockState replacement =
+                    ProtectedBlockSanitizer.sanitize(
+                            listener.player,
+                            pos,
+                            originalStates[index]
+                    );
 
-                    if (sanitized != null) {
-                        replacement = sanitized;
-                    }
-                } else {
-                    /*
-                     * Target chunk may be in the middle of unload.
-                     * Use only packet-contained state; never request
-                     * an authoritative chunk synchronously.
-                     */
-                    BlockState sanitized =
-                            sanitizePacketStateWithoutChunk(
-                                    level,
-                                    originalState
-                            );
+            if (replacement == null) {
+                continue;
+            }
 
-                    if (sanitized != null) {
-                        replacement = sanitized;
-                    }
+            /*
+             * Copy only when the first replacement is actually
+             * required.
+             */
+            if (sanitizedPacket == null) {
+                sanitizedPacket =
+                        copySectionPacket(
+                                packet
+                        );
+
+                /*
+                 * Security-first failure behavior:
+                 *
+                 * If a private copy cannot be created, do not send
+                 * the unmodified packet to the player.
+                 */
+                if (sanitizedPacket == null) {
+                    return null;
                 }
+
+                sanitizedStates =
+                        ((ClientboundSectionBlocksUpdatePacketAccessor)
+                                sanitizedPacket)
+                                .containerguard$getStates();
             }
 
-            if (replacement != originalState) {
-                changed[0] = true;
-            }
-
-            updatePositions.add(
-                    immutablePos
-            );
-
-            updateStates.add(
-                    replacement
-            );
-        });
+            sanitizedStates[index] =
+                    replacement;
+        }
 
         /*
-         * Most SectionBlocksUpdatePacket instances contain no protected
-         * state for this player. Keep the compact original packet.
+         * No protected replacement was required.
+         * Preserve the original packet object.
          */
-        if (!changed[0]) {
+        if (sanitizedPacket == null) {
             return packet;
         }
 
-        /*
-         * Build a semantically equivalent packet as a bundle of ordinary
-         * BlockUpdate packets. This is intentionally done only when a
-         * protected state actually needs replacement.
-         */
-        List<Packet<? super ClientGamePacketListener>> rebuiltPackets =
-                new ArrayList<>(
-                        updatePositions.size()
+        return sanitizedPacket;
+    }
+
+    /**
+     * Creates an independent SectionBlocksUpdatePacket through
+     * the packet's official codec.
+     */
+    private ClientboundSectionBlocksUpdatePacket copySectionPacket(
+            ClientboundSectionBlocksUpdatePacket original
+    ) {
+        FriendlyByteBuf buffer =
+                new FriendlyByteBuf(
+                        Unpooled.buffer()
                 );
 
-        for (int index = 0;
-                index < updatePositions.size();
-                index++) {
+        try {
+            original.write(buffer);
 
-            rebuiltPackets.add(
-                    new ClientboundBlockUpdatePacket(
-                            updatePositions.get(index),
-                            updateStates.get(index)
-                    )
-            );
+            return new ClientboundSectionBlocksUpdatePacket(buffer);
+        } catch (RuntimeException exception) {
+            return null;
+        } finally {
+            buffer.release();
         }
-
-        return new ClientboundBundlePacket(
-                rebuiltPackets
-        );
     }
 
     /**
@@ -521,30 +464,13 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * the optional sub-level subsystem owns its physical block-destruction effects.
+         * Sable owns its physical block-destruction effects.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
             return packet;
-        }
-
-        /*
-         * Other mods can emit destroyBlockProgress() while a BlockEntity is
-         * being invalidated during chunk unload. Never turn that packet
-         * into a blocking getChunk()/getBlockState() operation.
-         *
-         * A destruction-progress packet has no state payload, so when the
-         * chunk is no longer loaded the secure fallback is to suppress the
-         * purely visual animation. This is preferable to stalling the
-         * server thread.
-         */
-        if (!isTargetChunkLoaded(
-                ((net.minecraft.server.level.ServerLevel) listener.player.level()),
-                pos
-        )) {
-            return null;
         }
 
         if (shouldSuppressBlockDestruction(
@@ -570,28 +496,18 @@ public class ServerCommonPacketListenerImplMixin {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+                listener.player.serverLevel();
 
-        /*
-         * Defensive guard: this method is only allowed to read state from
-         * an already-loaded target chunk.
-         */
-        if (!isTargetChunkLoaded(
-                level,
-                pos
-        )) {
+        BlockState serverState =
+                ProtectedBlockSanitizer.getLoadedBlockState(level, pos);
+
+        // A stale destruction packet must not force-load its chunk.
+        if (serverState == null) {
             return true;
         }
 
-        BlockState serverState =
-                level.getBlockState(
-                        pos
-                );
-
         BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
+                ProtectedBlockSanitizer.getLoadedBlockEntity(level, pos);
 
         /*
          * Hidden protected container.
@@ -638,10 +554,10 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * the optional sub-level subsystem owns the BlockEntity synchronization of its
+         * Sable owns the BlockEntity synchronization of its
          * Physical Form / sub-level.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -670,10 +586,10 @@ public class ServerCommonPacketListenerImplMixin {
          *
          * Chest opening uses a block event for its client-side
          * open animation/audio state. If AntiESP suppresses this
-         * packet during an optional sub-level transition, the chest can open
+         * packet during a Sable transition, the chest can open
          * while its sound is missing.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -698,19 +614,18 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * Block events generated for an optional sub-level structure
-         * must remain native sub-level packets.
+         * Block events generated for a Sable physical structure
+         * must remain native Sable packets.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
             return packet;
         }
 
-        /*
-         * Ore protection.
-         */
+        // This single server-state-aware sanitizer covers both ore and
+        // protected-container break effects (event 2001) and does not force-load chunks.
         if (ProtectedBlockSanitizer.shouldSuppressLevelEvent(
                 listener.player,
                 packet.getType(),
@@ -720,77 +635,7 @@ public class ServerCommonPacketListenerImplMixin {
             return null;
         }
 
-        /*
-         * Protected container block-break effects.
-         */
-        if (shouldSuppressContainerLevelEvent(
-                listener,
-                packet
-        )) {
-            return null;
-        }
-
         return packet;
-    }
-
-    /**
-     * Protects hidden containers from LevelEvent 2001
-     * (block break effect).
-     */
-    private boolean shouldSuppressContainerLevelEvent(
-            ServerGamePacketListenerImpl listener,
-            ClientboundLevelEventPacket packet
-    ) {
-        /*
-         * 2001 is the vanilla block break effect.
-         */
-        if (packet.getType() != 2001) {
-            return false;
-        }
-
-        BlockPos pos =
-                packet.getPos();
-
-        if (pos == null) {
-            return false;
-        }
-
-        ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
-
-        if (!isTargetChunkLoaded(
-                level,
-                pos
-        )) {
-            return true;
-        }
-
-        BlockState serverState =
-                level.getBlockState(
-                        pos
-                );
-
-        BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
-
-        if (!ProtectedContainerRegistry.isProtectedContainer(
-                serverState,
-                blockEntity
-        )) {
-            return false;
-        }
-
-        BarrelVisibilityManager manager =
-                ContainerGuard.getBarrelVisibilityManager();
-
-        return manager == null
-                || !manager.isBarrelVisible(
-                listener.player,
-                level,
-                pos
-        );
     }
 
     private Packet<?> sanitizeLevelParticlesPacket(
@@ -799,7 +644,7 @@ public class ServerCommonPacketListenerImplMixin {
     ) {
         /*
          * Particle position is continuous, therefore use the block
-         * containing the emitted particle for optional sub-level context detection.
+         * containing the emitted particle for Sable context detection.
          */
         BlockPos particlePos =
                 BlockPos.containing(
@@ -809,26 +654,13 @@ public class ServerCommonPacketListenerImplMixin {
                 );
 
         /*
-         * the optional sub-level subsystem owns particle synchronization in its Physical Form.
+         * Sable owns particle synchronization in its Physical Form.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 particlePos
         )) {
             return packet;
-        }
-
-        /*
-         * Packet-side particle sanitizers may inspect authoritative block
-         * state. During chunk unload that would be unsafe, so fail closed
-         * for this purely visual packet instead of allowing a synchronous
-         * chunk request from inside send().
-         */
-        if (!isTargetChunkLoaded(
-                ((net.minecraft.server.level.ServerLevel) listener.player.level()),
-                particlePos
-        )) {
-            return null;
         }
 
         /*
@@ -873,7 +705,6 @@ public class ServerCommonPacketListenerImplMixin {
         return new ClientboundLevelParticlesPacket(
                 sanitized,
                 original.isOverrideLimiter(),
-                original.alwaysShow(),
                 original.getX(),
                 original.getY(),
                 original.getZ(),
@@ -890,7 +721,7 @@ public class ServerCommonPacketListenerImplMixin {
             ClientboundSoundPacket packet
     ) {
         /*
-         * SoundSanitizer itself performs the authoritative optional sub-level
+         * SoundSanitizer itself performs the authoritative Sable
          * bypass before ordinary container filtering.
          */
         if (SoundSanitizer.shouldSuppress(
@@ -910,51 +741,9 @@ public class ServerCommonPacketListenerImplMixin {
             ServerGamePacketListenerImpl listener,
             ClientboundBlockEventPacket packet
     ) {
-        BlockPos pos =
-                packet.getPos();
-
-        if (isSpecialSubLevelContext(
-                listener,
-                pos
-        )) {
-            return false;
-        }
-
-        ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
-
-        if (!isTargetChunkLoaded(
-                level,
-                pos
-        )) {
-            return true;
-        }
-
-        BlockState serverState =
-                level.getBlockState(
-                        pos
-                );
-
-        BlockEntity blockEntity =
-                level.getBlockEntity(
-                        pos
-                );
-
-        if (!ProtectedContainerRegistry.isProtectedContainer(
-                serverState,
-                blockEntity
-        )) {
-            return false;
-        }
-
-        BarrelVisibilityManager manager =
-                ContainerGuard.getBarrelVisibilityManager();
-
-        return manager == null
-                || !manager.isBarrelVisible(
+        return ProtectedBlockSanitizer.shouldSuppressBlockEvent(
                 listener.player,
-                level,
-                pos
+                packet.getPos()
         );
     }
 
@@ -965,14 +754,6 @@ public class ServerCommonPacketListenerImplMixin {
             ServerGamePacketListenerImpl listener,
             ClientboundBlockEntityDataPacket packet
     ) {
-        /*
-         * Delegate the complete decision to the no-load sanitizer.
-         *
-         * BlockEntityData packets are especially dangerous during chunk
-         * unload because the BlockEntity may already have been removed
-         * while the packet is still in flight. The sanitizer first checks
-         * getChunkNow() and only reads state from an already-loaded chunk.
-         */
         return ProtectedBlockSanitizer.shouldSuppressBlockEntityData(
                 listener.player,
                 packet

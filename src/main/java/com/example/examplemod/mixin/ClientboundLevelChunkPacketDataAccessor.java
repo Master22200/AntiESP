@@ -8,13 +8,13 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-@Mixin(value = ClientboundLevelChunkPacketData.class, remap = false)
+@Mixin(ClientboundLevelChunkPacketData.class)
 public interface ClientboundLevelChunkPacketDataAccessor {
 
     @Mutable
-    @Accessor(value = "buffer", remap = false)
+    @Accessor("buffer")
     void setBuffer(byte[] buffer);
 
-    @Accessor(value = "blockEntitiesData", remap = false)
+    @Accessor("blockEntitiesData")
     List<Object> getBlockEntitiesData();
 }

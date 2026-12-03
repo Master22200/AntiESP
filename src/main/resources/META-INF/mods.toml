@@ -1,0 +1,35 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="${mod_license}"
+
+[[mods]]
+modId="antiesp"
+version="${mod_version}"
+displayName="${mod_name}"
+description='''
+Server-side AntiESP / Anti-XRay protection.
+Ores and protected containers are personalized per player
+and are only revealed when they are physically visible.
+The real server world state is never modified.
+'''
+
+[[dependencies.antiesp]]
+modId="forge"
+mandatory=true
+versionRange="[47.1.5,47.2)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.antiesp]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.antiesp]]
+modId="create"
+mandatory=false
+versionRange="[6.0.8,6.1.0)"
+ordering="AFTER"
+side="BOTH"

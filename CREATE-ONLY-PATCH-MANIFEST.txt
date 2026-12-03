@@ -1,0 +1,50 @@
+AntiESP 1.20.1 — Create 6.0.8 integration candidate
+Requested behavior: show real ore to every player observing a moving Create contraption.
+
+Target:
+- Minecraft 1.20.1
+- Forge 47.1.106 (project configuration)
+- Java 17
+- Create 6.0.8 (Maven artifact 6.0.8-289, slim dev runtime)
+
+Changed files in this update:
+1. src/main/java/com/example/examplemod/CreateContraptionIntegration.java
+   - Removes spawn NBT masking logic completely.
+   - Keeps the post-disassembly hook: reads actual server-side restored BlockStates and notifies OreVisibilityManager.
+2. src/main/resources/antiesp.create.mixins.json
+   - Registers only CreateContraptionMixin.
+3. scripts/verify-create-integration.ps1
+   - Verifies that only the disassembly Mixin is active and the two ore-masking mixins are absent from the production JAR.
+4. CREATE-INTEGRATION-TEST-RU.md
+   - Rewritten for the requested visible-ore behavior and multiplayer tests.
+5. CREATE-ORE-VISIBILITY-CHANGE-RU.md
+   - Documents scope and security trade-off.
+6. CREATE-ONLY-PATCH-MANIFEST.txt
+   - Updated patch manifest.
+
+Removed source files:
+- CreateAbstractContraptionEntityMixin.java
+- CreateContraptionBlockChangedPacketMixin.java
+
+Runtime behavior:
+- During contraption spawn and movement, Create spawn NBT is not modified by AntiESP.
+- Create block-change packets are not modified by AntiESP.
+- All observing clients receive the actual ore BlockStates while the contraption is assembled/moving.
+- After disassembly, the remaining Create Mixin verifies the restored server-world BlockStates and re-registers restored ore positions with OreVisibilityManager.
+
+Intentional security trade-off:
+- Moving contraption ore is disclosed to all observing clients. Client-side X-Ray software can read those real BlockStates.
+- This exception is explicitly requested for this branch; ordinary world/chunk ore protection remains unchanged.
+
+Unchanged:
+- OreVisibilityManager base visibility rules.
+- PersonalizedChunkSerializer.
+- Protected container logic and general packet sanitizers.
+- Gradle dev dependencies for Create / Ponder / Flywheel / Registrate / MixinExtras.
+- Sable (not included in this 1.20.1 release) and Aeronautics are not enabled or tested.
+
+Validation status at archive creation:
+- Source changes and configuration were statically checked.
+- Full Gradle build and production-JAR verification must be run locally.
+- Real multiplayer, movement, block-change and save/reload tests remain outstanding.
+- This is a candidate patch, not a stable release.

@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class ParticleSanitizer {
@@ -56,7 +57,8 @@ public final class ParticleSanitizer {
                         .getOreVisibilityManager();
 
         boolean visible =
-                oreVisibilityManager.isOreVisible(
+                oreVisibilityManager != null
+                        && oreVisibilityManager.isOreVisible(
                         player,
                         particlePos
                 );
@@ -67,7 +69,7 @@ public final class ParticleSanitizer {
 
         BlockState replacement =
                 ProtectedBlockSanitizer.getOreReplacementState(
-                        ((net.minecraft.server.level.ServerLevel) player.level()),
+                        player.serverLevel(),
                         particleState
                 );
 
@@ -117,26 +119,33 @@ public final class ParticleSanitizer {
                 );
 
         BlockState serverState =
-                ((net.minecraft.server.level.ServerLevel) player.level())
-                        .getBlockState(
-                                particlePos
-                        );
+                ProtectedBlockSanitizer.getLoadedBlockState(
+                        player.serverLevel(),
+                        particlePos
+                );
+
+        // A container particle at an unloaded/unverifiable position is
+        // suppressed rather than trusted. This path must never load chunks.
+        if (serverState == null) {
+            return true;
+        }
+
+        BlockEntity blockEntity =
+                ProtectedBlockSanitizer.getLoadedBlockEntity(
+                        player.serverLevel(),
+                        particlePos
+                );
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 serverState,
-                ((net.minecraft.server.level.ServerLevel) player.level())
-                        .getBlockEntity(
-                                particlePos
-                        )
+                blockEntity
         )) {
             return false;
         }
 
-        return !ContainerGuard
-                .getBarrelVisibilityManager()
-                .isBarrelVisible(
-                        player,
-                        particlePos
-                );
+        BarrelVisibilityManager manager =
+                ContainerGuard.getBarrelVisibilityManager();
+        return manager == null
+                || !manager.isBarrelVisible(player, particlePos);
     }
 }

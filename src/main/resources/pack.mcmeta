@@ -1,7 +1,6 @@
 {
   "pack": {
-    "description": "AntiESP resources for Minecraft 1.21.11",
-    "min_format": [75, 0],
-    "max_format": [75, 0]
+    "pack_format": 15,
+    "description": "AntiESP resources"
   }
 }

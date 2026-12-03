@@ -1,0 +1,2 @@
+Delete src/main/java/com/example/examplemod/mixin/SableSubLevelTrackingSystemMixin.java
+and remove it from antiesp.sable.mixins.json. It rebuilds native Sable chunks through AntiESP and can strip BlockEntity data.

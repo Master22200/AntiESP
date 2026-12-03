@@ -7,16 +7,16 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-@Mixin(value = ClientboundSectionBlocksUpdatePacket.class, remap = false)
+@Mixin(ClientboundSectionBlocksUpdatePacket.class)
 @SuppressWarnings("java:S100")
 public interface ClientboundSectionBlocksUpdatePacketAccessor {
 
-    @Accessor(value = "sectionPos", remap = false)
+    @Accessor("sectionPos")
     SectionPos containerguard$getSectionPos();
 
-    @Accessor(value = "positions", remap = false)
+    @Accessor("positions")
     short[] containerguard$getPositions();
 
-    @Accessor(value = "states", remap = false)
+    @Accessor("states")
     BlockState[] containerguard$getStates();
 }
