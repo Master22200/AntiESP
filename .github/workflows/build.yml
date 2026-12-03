@@ -1,6 +1,9 @@
 name: Build AntiESP 1.20.1
 
 on: [push, pull_request]
+permissions:
+  contents: read
+
 
 jobs:
   build:
