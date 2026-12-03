@@ -39,7 +39,9 @@ jobs:
           java -version
           ./gradlew --version
 
-      - name: Clean build
+      - name: Clean build (disable NeoGradle CI binary patch mode)
+        env:
+          CI: 'false'
         run: ./gradlew --no-daemon --no-configuration-cache clean build
 
       - name: Verify AntiESP source and port
