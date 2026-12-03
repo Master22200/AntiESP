@@ -26,12 +26,12 @@ public final class HiddenContainerMiningGuard {
                 event.getPos();
 
         /*
-         * optional sub-level integration:
+         * Sable/Aeronautics:
          *
          * AntiESP completely ignores mining interaction
-         * inside the player's current optional sub-level context.
+         * inside the player's current Sable context.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -72,10 +72,10 @@ public final class HiddenContainerMiningGuard {
         }
 
         /*
-         * optional sub-level integration is outside ordinary AntiESP
+         * Sable/Aeronautics is outside ordinary AntiESP
          * container protection.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -128,7 +128,7 @@ public final class HiddenContainerMiningGuard {
 
         return isHiddenContainer(
                 player,
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+                player.serverLevel(),
                 pos
         );
     }

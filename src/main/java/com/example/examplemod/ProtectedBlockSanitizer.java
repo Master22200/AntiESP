@@ -44,9 +44,9 @@ public final class ProtectedBlockSanitizer {
             return null;
         }
 
-        Level level = ((net.minecraft.server.level.ServerLevel) player.level());
+        Level level = player.serverLevel();
 
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -102,11 +102,11 @@ public final class ProtectedBlockSanitizer {
         boolean packetIsOre = isOre(packetState);
 
         /*
-         * optional sub-level disassembly handoff.
+         * Sable disassembly handoff.
          */
         if (serverIsOre
                 && packetIsOre
-                && handlePossibleSpecialSubLevelRestore(
+                && handlePossibleSableRestore(
                         player,
                         pos,
                         packetState
@@ -157,7 +157,7 @@ public final class ProtectedBlockSanitizer {
         );
     }
 
-    private static boolean handlePossibleSpecialSubLevelRestore(
+    private static boolean handlePossibleSableRestore(
             ServerPlayer player,
             BlockPos pos,
             BlockState packetState
@@ -166,7 +166,7 @@ public final class ProtectedBlockSanitizer {
                 ContainerGuard.getOreVisibilityManager();
 
         return manager != null
-                && manager.handlePossibleSpecialSubLevelRestore(
+                && manager.handlePossibleSableRestore(
                         player,
                         pos,
                         packetState
@@ -411,9 +411,9 @@ public final class ProtectedBlockSanitizer {
             return false;
         }
 
-        Level level = ((net.minecraft.server.level.ServerLevel) player.level());
+        Level level = player.serverLevel();
 
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -516,9 +516,9 @@ public final class ProtectedBlockSanitizer {
             return false;
         }
 
-        Level level = ((net.minecraft.server.level.ServerLevel) player.level());
+        Level level = player.serverLevel();
 
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos

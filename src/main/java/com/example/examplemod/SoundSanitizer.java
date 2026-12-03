@@ -5,7 +5,7 @@ import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -24,8 +24,8 @@ public final class SoundSanitizer {
      * because it is associated with a protected container that
      * is hidden from this player.
      *
-     * optional sub-level integration is outside ordinary AntiESP sound
-     * filtering. This is required because optional sub-level can move the
+     * Sable / Aeronautics is outside ordinary AntiESP sound
+     * filtering. This is required because Sable can move the
      * physical representation of a container between coordinate
      * spaces while packets are still being emitted.
      */
@@ -51,28 +51,28 @@ public final class SoundSanitizer {
                 );
 
         /*
-         * Full optional sub-level integration bypass.
+         * Full Sable / Aeronautics bypass.
          *
          * Never suppress a container sound belonging to:
          *
-         * - an actual non-vanilla sub-level;
-         * - the player's current optional sub-level tracking / vehicle context.
+         * - an actual Sable sub-level;
+         * - the player's current Sable tracking / vehicle context.
          *
-         * optional sub-level owns synchronization of these sounds.
+         * Sable owns synchronization of these sounds.
          */
-        if (SubLevelCompatibility.isInSubLevel(
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+        if (SableOreIntegration.isInSubLevel(
+                player.serverLevel(),
                 pos
-        ) || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        ) || SableOreIntegration.isInPlayerSableContext(
                 player,
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+                player.serverLevel(),
                 pos
         )) {
             return false;
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) player.level());
+                player.serverLevel();
 
         /*
          * Sound packet filtering runs from the outgoing send() boundary.
@@ -228,7 +228,7 @@ public final class SoundSanitizer {
             return false;
         }
 
-        Identifier soundId =
+        ResourceLocation soundId =
                 BuiltInRegistries.SOUND_EVENT.getKey(
                         sound
                 );

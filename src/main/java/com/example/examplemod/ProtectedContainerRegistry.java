@@ -3,7 +3,7 @@ package com.example.examplemod;
 import java.util.Locale;
 
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -190,7 +190,7 @@ public final class ProtectedContainerRegistry {
          * Generic registry-name detection
          * ------------------------------------------------------------
          */
-        Identifier blockId =
+        ResourceLocation blockId =
                 BuiltInRegistries.BLOCK.getKey(
                         state.getBlock()
                 );
@@ -240,7 +240,7 @@ public final class ProtectedContainerRegistry {
          * ironchest:iron_chest
          * ironchest:gold_chest
          */
-        Identifier blockId =
+        ResourceLocation blockId =
                 BuiltInRegistries.BLOCK.getKey(
                         state.getBlock()
                 );
@@ -261,7 +261,7 @@ public final class ProtectedContainerRegistry {
          */
         if (blockEntity != null) {
 
-            Identifier blockEntityId =
+            ResourceLocation blockEntityId =
                     BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(
                             blockEntity.getType()
                     );
@@ -284,7 +284,7 @@ public final class ProtectedContainerRegistry {
      * protocol identifiers and must not depend on the host locale.
      */
     private static boolean isContainerRegistryName(
-            Identifier id
+            ResourceLocation id
     ) {
         if (id == null) {
             return false;

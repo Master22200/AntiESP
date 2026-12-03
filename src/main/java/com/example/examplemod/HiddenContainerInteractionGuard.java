@@ -24,11 +24,11 @@ public final class HiddenContainerInteractionGuard {
         BlockPos pos = event.getPos();
 
         /*
-         * optional sub-level owns interaction routing inside the player's current
+         * Sable owns interaction routing inside the player's current
          * tracking/vehicle sub-level. Do not run the ordinary-world
          * AntiESP container guard there.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos

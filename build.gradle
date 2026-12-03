@@ -1,7 +1,7 @@
 plugins {
     id 'java-library'
     id 'maven-publish'
-    id 'net.neoforged.gradle.userdev' version '7.1.39'
+    id 'net.neoforged.gradle.userdev' version '7.1.38'
 }
 
 tasks.named('wrapper', Wrapper).configure {
@@ -19,7 +19,32 @@ sourceSets.main.resources {
 }
 
 repositories {
-    mavenCentral()
+    /*
+     * Create Maven repository.
+     */
+    maven {
+        url = "https://maven.createmod.net"
+    }
+
+    /*
+     * Sable Companion Maven repository.
+     *
+     * Companion is bundled into AntiESP with jarJar.
+     * This gives AntiESP a safe fallback implementation when
+     * Sable itself is not installed, while Sable overrides the
+     * companion implementation when present.
+     */
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = "https://maven.ryanhcode.dev/releases"
+            }
+        }
+
+        filter {
+            includeGroup("dev.ryanhcode.sable-companion")
+        }
+    }
 }
 
 base {
@@ -30,10 +55,11 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 /*
  * Mixin production namespace:
- * NeoForge 21.11 uses Mojang-mapped names for Minecraft classes. AntiESP
+ * NeoForge 1.21.1 runs Minecraft with Mojang (Mojmap) names. All AntiESP
  * Mixin targets, injectors, @At targets and accessors therefore declare
- * remap = false. Do not add a legacy ForgeGradle MixinGradle/refmap pipeline.
- * The single core config is registered through [[mixins]] in neoforge.mods.toml.
+ * remap = false. A legacy SRG refmap/ForgeGradle MixinGradle pipeline must
+ * not be added here: it would target the wrong runtime namespace.
+ * The three configs are registered through [[mixins]] in neoforge.mods.toml.
  */
 
 runs {
@@ -59,7 +85,7 @@ runs {
         systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
     }
 
-    clientData {
+    data {
         arguments.addAll(
                 '--mod',
                 project.mod_id,
@@ -77,7 +103,45 @@ configurations {
 }
 
 dependencies {
+    /*
+     * NeoForge.
+     */
     implementation "net.neoforged:neoforge:${neo_version}"
+
+    /*
+     * ================================================================
+     * CREATE 6.0.10 INTEGRATION
+     * ================================================================
+     */
+    compileOnly(
+            "com.simibubi.create:create-1.21.1:6.0.10-280:slim"
+    ) {
+        transitive = false
+    }
+
+    /*
+     * ================================================================
+     * SABLE COMPANION 1.6.0
+     * ================================================================
+     *
+     * Bundled into AntiESP.
+     *
+     * Without Sable:
+     *     Companion uses its safe fallback implementation.
+     *
+     * With Sable:
+     *     Sable provides the active implementation for
+     *     sub-level coordinate transformations.
+     */
+    jarJar(
+            api(
+                    "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:1.6.0"
+            )
+    ) {
+        version {
+            prefer("1.6.0")
+        }
+    }
 }
 
 tasks.withType(ProcessResources).configureEach {

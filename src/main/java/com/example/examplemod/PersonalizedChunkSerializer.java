@@ -68,10 +68,10 @@ public final class PersonalizedChunkSerializer {
             ClientboundLevelChunkWithLightPacket packet
     ) {
         /*
-         * optional sub-level integration owns sub-level chunk-space serialization.
+         * Sable/Aeronautics owns sub-level chunk-space serialization.
          * AntiESP must not clone or rewrite those sections.
          */
-        if (SubLevelCompatibility.isSpecialSubLevelChunk(chunk)) {
+        if (SableOreIntegration.isSableSubLevelChunk(chunk)) {
             return;
         }
 
@@ -239,10 +239,11 @@ public final class PersonalizedChunkSerializer {
                 ContainerGuard.getOreVisibilityManager();
 
         /*
-         * A section can need copying only because it contains protected
-         * containers. Do not scan all 4096 block positions for ores in that
-         * case: maybeHas() checks the section palette and cheaply tells us
-         * whether an ore state is present at all.
+         * A section may require a personalized copy only because it contains
+         * protected containers. In that case, avoid scanning all 4096 block
+         * positions for ores when the original palette contains no ore state.
+         * maybeHas() inspects the palette and is substantially cheaper than a
+         * full block-position traversal.
          */
         if (originalSection.maybeHas(ORE_BLOCK_PREDICATE)) {
             copyAndMaskOreBlockStates(

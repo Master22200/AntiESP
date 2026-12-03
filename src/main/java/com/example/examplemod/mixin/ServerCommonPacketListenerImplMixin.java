@@ -10,7 +10,7 @@ import com.example.examplemod.ParticleSanitizer;
 import com.example.examplemod.ProtectedBlockSanitizer;
 import com.example.examplemod.ProtectedContainerRegistry;
 import com.example.examplemod.SoundSanitizer;
-import com.example.examplemod.SubLevelCompatibility;
+import com.example.examplemod.SableOreIntegration;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleOptions;
@@ -238,18 +238,18 @@ public class ServerCommonPacketListenerImplMixin {
 
     /**
      * Returns true when AntiESP must completely ignore this
-     * block position because optional sub-level integration owns it.
+     * block position because Sable/Aeronautics owns it.
      *
      * The check intentionally covers both:
      *
-     * 1. an actual non-vanilla sub-level position;
-     * 2. the player's current special sub-level context.
+     * 1. an actual Sable sub-level position;
+     * 2. the player's current tracking/vehicle Sable context.
      *
      * The second case is important for the physical representation
      * of a moving assembly where the packet position can already be
      * expressed in the parent world's visible coordinate space.
      */
-    private boolean isSpecialSubLevelContext(
+    private boolean isSableContext(
             ServerGamePacketListenerImpl listener,
             BlockPos pos
     ) {
@@ -263,12 +263,12 @@ public class ServerCommonPacketListenerImplMixin {
                 listener;
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) packetListener.player.level());
+                packetListener.player.serverLevel();
 
-        return SubLevelCompatibility.isInSubLevel(
+        return SableOreIntegration.isInSubLevel(
                 level,
                 pos
-        ) || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        ) || SableOreIntegration.isInPlayerSableContext(
                 packetListener.player,
                 level,
                 pos
@@ -323,7 +323,7 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * optional sub-level / Physical Form owns this block update.
+         * Sable / Physical Form owns this block update.
          *
          * Never pass the packet through ProtectedBlockSanitizer.
          *
@@ -333,7 +333,7 @@ public class ServerCommonPacketListenerImplMixin {
          *
          * while the structure is in Physical Form.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -341,7 +341,7 @@ public class ServerCommonPacketListenerImplMixin {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+                listener.player.serverLevel();
 
         BlockState packetState =
                 packet.getBlockState();
@@ -387,7 +387,7 @@ public class ServerCommonPacketListenerImplMixin {
      * Sanitizes a SectionBlocksUpdatePacket without invoking its private
      * wire codec constructor.
      *
-     * NeoForge exposes the decode constructor and write method
+     * NeoForge 21.1.250 exposes the decode constructor and write method
      * as private, so reconstructing this packet through FriendlyByteBuf is
      * not valid from ordinary mod code. When a replacement is required,
      * convert the section update into a Bundle of ordinary BlockUpdate
@@ -408,7 +408,7 @@ public class ServerCommonPacketListenerImplMixin {
                 new boolean[] { false };
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+                listener.player.serverLevel();
 
         packet.runUpdates((updatePos, originalState) -> {
             BlockPos immutablePos =
@@ -418,10 +418,10 @@ public class ServerCommonPacketListenerImplMixin {
                     originalState;
 
             /*
-             * optional sub-level / Physical Form owns these block updates.
-             * Preserve them exactly as emitted by the optional sub-level subsystem.
+             * Sable / Physical Form owns these block updates.
+             * Preserve them exactly as emitted by Sable.
              */
-            if (!isSpecialSubLevelContext(
+            if (!isSableContext(
                     listener,
                     immutablePos
             )) {
@@ -521,9 +521,9 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * the optional sub-level subsystem owns its physical block-destruction effects.
+         * Sable owns its physical block-destruction effects.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -531,7 +531,7 @@ public class ServerCommonPacketListenerImplMixin {
         }
 
         /*
-         * Other mods can emit destroyBlockProgress() while a BlockEntity is
+         * Create can emit destroyBlockProgress() while a BlockEntity is
          * being invalidated during chunk unload. Never turn that packet
          * into a blocking getChunk()/getBlockState() operation.
          *
@@ -541,7 +541,7 @@ public class ServerCommonPacketListenerImplMixin {
          * server thread.
          */
         if (!isTargetChunkLoaded(
-                ((net.minecraft.server.level.ServerLevel) listener.player.level()),
+                listener.player.serverLevel(),
                 pos
         )) {
             return null;
@@ -570,7 +570,7 @@ public class ServerCommonPacketListenerImplMixin {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+                listener.player.serverLevel();
 
         /*
          * Defensive guard: this method is only allowed to read state from
@@ -638,10 +638,10 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * the optional sub-level subsystem owns the BlockEntity synchronization of its
+         * Sable owns the BlockEntity synchronization of its
          * Physical Form / sub-level.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -670,10 +670,10 @@ public class ServerCommonPacketListenerImplMixin {
          *
          * Chest opening uses a block event for its client-side
          * open animation/audio state. If AntiESP suppresses this
-         * packet during an optional sub-level transition, the chest can open
+         * packet during a Sable transition, the chest can open
          * while its sound is missing.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -698,10 +698,10 @@ public class ServerCommonPacketListenerImplMixin {
                 packet.getPos();
 
         /*
-         * Block events generated for an optional sub-level structure
-         * must remain native sub-level packets.
+         * Block events generated for a Sable physical structure
+         * must remain native Sable packets.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -756,7 +756,7 @@ public class ServerCommonPacketListenerImplMixin {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+                listener.player.serverLevel();
 
         if (!isTargetChunkLoaded(
                 level,
@@ -799,7 +799,7 @@ public class ServerCommonPacketListenerImplMixin {
     ) {
         /*
          * Particle position is continuous, therefore use the block
-         * containing the emitted particle for optional sub-level context detection.
+         * containing the emitted particle for Sable context detection.
          */
         BlockPos particlePos =
                 BlockPos.containing(
@@ -809,9 +809,9 @@ public class ServerCommonPacketListenerImplMixin {
                 );
 
         /*
-         * the optional sub-level subsystem owns particle synchronization in its Physical Form.
+         * Sable owns particle synchronization in its Physical Form.
          */
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 particlePos
         )) {
@@ -825,7 +825,7 @@ public class ServerCommonPacketListenerImplMixin {
          * chunk request from inside send().
          */
         if (!isTargetChunkLoaded(
-                ((net.minecraft.server.level.ServerLevel) listener.player.level()),
+                listener.player.serverLevel(),
                 particlePos
         )) {
             return null;
@@ -873,7 +873,6 @@ public class ServerCommonPacketListenerImplMixin {
         return new ClientboundLevelParticlesPacket(
                 sanitized,
                 original.isOverrideLimiter(),
-                original.alwaysShow(),
                 original.getX(),
                 original.getY(),
                 original.getZ(),
@@ -890,7 +889,7 @@ public class ServerCommonPacketListenerImplMixin {
             ClientboundSoundPacket packet
     ) {
         /*
-         * SoundSanitizer itself performs the authoritative optional sub-level
+         * SoundSanitizer itself performs the authoritative Sable
          * bypass before ordinary container filtering.
          */
         if (SoundSanitizer.shouldSuppress(
@@ -913,7 +912,7 @@ public class ServerCommonPacketListenerImplMixin {
         BlockPos pos =
                 packet.getPos();
 
-        if (isSpecialSubLevelContext(
+        if (isSableContext(
                 listener,
                 pos
         )) {
@@ -921,7 +920,7 @@ public class ServerCommonPacketListenerImplMixin {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) listener.player.level());
+                listener.player.serverLevel();
 
         if (!isTargetChunkLoaded(
                 level,

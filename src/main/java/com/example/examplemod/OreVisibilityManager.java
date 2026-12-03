@@ -60,7 +60,11 @@ public class OreVisibilityManager {
             PHYSICAL_PROXIMITY_SIZE * PHYSICAL_PROXIMITY_SIZE * PHYSICAL_PROXIMITY_SIZE;
 
     private static final long FRESH_PLACED_ORE_TICKS = 40L;
-    private static final long SPECIAL_SUBLEVEL_RESTORE_GRACE_TICKS = 20L;
+    private static final long SABLE_RESTORE_GRACE_TICKS = 20L;
+    /* Preserve the original refresh cadence only while Sable transforms apply. */
+    private static final double LOOK_PRIORITY_REFRESH_DISTANCE = 8.0D;
+    private static final double LOOK_PRIORITY_REFRESH_DISTANCE_SQR =
+            LOOK_PRIORITY_REFRESH_DISTANCE * LOOK_PRIORITY_REFRESH_DISTANCE;
     private static final int CANDIDATE_CHUNK_RADIUS = 4;
 
     private static final int MAX_VISIBILITY_CHECKS_PER_TICK = 48;
@@ -91,10 +95,9 @@ public class OreVisibilityManager {
     private static final long SEALED_CACHE_REFRESH_INTERVAL_TICKS = 20L;
 
     /*
-     * A stable near-to-far traversal of nearby chunk columns, shared by all
-     * players. Each column stores ore positions grouped by section Y, allowing
-     * the cache rebuild to inspect only vertical sections that can intersect
-     * the discovery sphere from the player's current 16x16x16 cell.
+     * A stable near-to-far chunk traversal shared by all players. Sorting 81
+     * offsets once is cheap; rebuilding and sorting every player's individual
+     * ore positions every few ticks was not.
      */
     private static final List<ChunkOffset> CANDIDATE_CHUNK_OFFSETS =
             buildCandidateChunkOffsets();
@@ -114,8 +117,8 @@ public class OreVisibilityManager {
     private static final Map<UUID, PlayerOreData> PLAYER_DATA = new ConcurrentHashMap<>();
 
     private static List<ChunkOffset> buildCandidateChunkOffsets() {
-        int diameter = CANDIDATE_CHUNK_RADIUS * 2 + 1;
-        List<ChunkOffset> offsets = new ArrayList<>(diameter * diameter);
+        List<ChunkOffset> offsets = new ArrayList<>(
+                (CANDIDATE_CHUNK_RADIUS * 2 + 1) * (CANDIDATE_CHUNK_RADIUS * 2 + 1));
         for (int dx = -CANDIDATE_CHUNK_RADIUS; dx <= CANDIDATE_CHUNK_RADIUS; dx++) {
             for (int dz = -CANDIDATE_CHUNK_RADIUS; dz <= CANDIDATE_CHUNK_RADIUS; dz++) {
                 offsets.add(new ChunkOffset(dx, dz));
@@ -126,6 +129,11 @@ public class OreVisibilityManager {
         return List.copyOf(offsets);
     }
 
+    /**
+     * Conservative minimum gap, in blocks, between two 16-block cells whose
+     * section/chunk coordinates differ by {@code sectionOffset}. A zero gap
+     * for adjacent cells intentionally keeps boundary candidates in the cache.
+     */
     private static int minimumCellGap(int sectionOffset) {
         return Math.max(0, (Math.abs(sectionOffset) - 1) * 16);
     }
@@ -256,7 +264,7 @@ public class OreVisibilityManager {
         List<BlockPos> pending = new ArrayList<>(data.pendingRevealPackets);
         data.pendingRevealPackets.clear();
 
-        if (((net.minecraft.server.level.ServerLevel) player.level()) != data.level) {
+        if (player.serverLevel() != data.level) {
             return;
         }
 
@@ -269,7 +277,7 @@ public class OreVisibilityManager {
         if (player == null || pos == null) {
             return;
         }
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         PlayerOreData data = getOrCreatePlayerData(player, level);
         if (addTrackedOre(data, level, pos)) {
             invalidateCandidateCache(data);
@@ -286,7 +294,7 @@ public class OreVisibilityManager {
             return;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         PlayerOreData data = getOrCreatePlayerData(player, level);
         boolean addedAny = false;
 
@@ -305,7 +313,7 @@ public class OreVisibilityManager {
         }
         BlockPos immutablePos = pos.immutable();
         if (ORE_DEBUG) data.debug.trackCalls++;
-        if (SubLevelCompatibility.isInSubLevel(level, immutablePos)
+        if (SableOreIntegration.isInSubLevel(level, immutablePos)
                 || !data.trackedOres.add(immutablePos)) {
             return false;
         }
@@ -328,8 +336,8 @@ public class OreVisibilityManager {
             return;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (SubLevelCompatibility.isInSubLevel(level, pos)) {
+        ServerLevel level = player.serverLevel();
+        if (SableOreIntegration.isInSubLevel(level, pos)) {
             return;
         }
 
@@ -353,9 +361,9 @@ public class OreVisibilityManager {
             return;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (SubLevelCompatibility.isInSubLevel(level, pos)
-                || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
+        ServerLevel level = player.serverLevel();
+        if (SableOreIntegration.isInSubLevel(level, pos)
+                || SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
             return;
         }
 
@@ -388,50 +396,50 @@ public class OreVisibilityManager {
         }
     }
 
-    public void markSpecialSubLevelRestoredOre(ServerLevel level, BlockPos pos, BlockState restoredState) {
+    public void markSableRestoredOre(ServerLevel level, BlockPos pos, BlockState restoredState) {
         if (level == null || pos == null || restoredState == null
                 || !ProtectedBlockSanitizer.isOre(restoredState)
-                || SubLevelCompatibility.isInSubLevel(level, pos)) {
+                || SableOreIntegration.isInSubLevel(level, pos)) {
             return;
         }
 
         onBlockChanged(level, pos);
-        long expiresAt = level.getGameTime() + SPECIAL_SUBLEVEL_RESTORE_GRACE_TICKS;
+        long expiresAt = level.getGameTime() + SABLE_RESTORE_GRACE_TICKS;
         BlockPos immutablePos = pos.immutable();
 
         for (ServerPlayer player : level.players()) {
             PlayerOreData data = getOrCreatePlayerData(player, level);
             trackOre(player, immutablePos);
-            data.specialSubLevelRestoredOres.put(immutablePos, expiresAt);
+            data.sableRestoredOres.put(immutablePos, expiresAt);
             data.freshPlacedOres.remove(immutablePos);
 
             if (isWithinPhysicalProximity(player, immutablePos)) {
                 markOreRevealed(player, immutablePos);
                 revealOre(player, immutablePos, restoredState);
-                logDirectReveal(player, immutablePos, "SUBLEVEL_RESTORE");
+                logDirectReveal(player, immutablePos, "SABLE_RESTORE");
             }
         }
     }
 
-    public boolean handlePossibleSpecialSubLevelRestore(ServerPlayer player, BlockPos pos, BlockState packetState) {
+    public boolean handlePossibleSableRestore(ServerPlayer player, BlockPos pos, BlockState packetState) {
         if (player == null || pos == null || packetState == null
                 || !ProtectedBlockSanitizer.isOre(packetState)) {
             return false;
         }
 
         PlayerOreData data = PLAYER_DATA.get(player.getUUID());
-        if (data == null || data.level != ((net.minecraft.server.level.ServerLevel) player.level())) {
+        if (data == null || data.level != player.serverLevel()) {
             return false;
         }
 
-        Long expiresAt = data.specialSubLevelRestoredOres.get(pos);
+        Long expiresAt = data.sableRestoredOres.get(pos);
         if (expiresAt == null) {
             return false;
         }
 
-        long currentTick = ((net.minecraft.server.level.ServerLevel) player.level()).getGameTime();
+        long currentTick = player.serverLevel().getGameTime();
         if (currentTick >= expiresAt) {
-            data.specialSubLevelRestoredOres.remove(pos);
+            data.sableRestoredOres.remove(pos);
             return false;
         }
 
@@ -439,9 +447,9 @@ public class OreVisibilityManager {
             return false;
         }
 
-        BlockState serverState = ((net.minecraft.server.level.ServerLevel) player.level()).getBlockState(pos);
+        BlockState serverState = player.serverLevel().getBlockState(pos);
         if (!ProtectedBlockSanitizer.isOre(serverState)) {
-            data.specialSubLevelRestoredOres.remove(pos);
+            data.sableRestoredOres.remove(pos);
             return false;
         }
 
@@ -452,7 +460,7 @@ public class OreVisibilityManager {
     public void onCreateOreRestored(ServerLevel level, BlockPos pos, BlockState restoredState) {
         if (level == null || pos == null || restoredState == null
                 || !ProtectedBlockSanitizer.isOre(restoredState)
-                || SubLevelCompatibility.isInSubLevel(level, pos)) {
+                || SableOreIntegration.isInSubLevel(level, pos)) {
             return;
         }
 
@@ -464,7 +472,7 @@ public class OreVisibilityManager {
 
     private void processCreateOreForPlayer(ServerPlayer player, ServerLevel level,
                                            BlockPos pos, BlockState restoredState) {
-        if (player == null || ((net.minecraft.server.level.ServerLevel) player.level()) != level
+        if (player == null || player.serverLevel() != level
                 || !ProtectedBlockSanitizer.isOre(restoredState)) {
             return;
         }
@@ -476,7 +484,7 @@ public class OreVisibilityManager {
         }
 
         data.freshPlacedOres.remove(pos);
-        data.specialSubLevelRestoredOres.remove(pos);
+        data.sableRestoredOres.remove(pos);
 
         if (isWithinPhysicalProximity(player, pos)) {
             revealTrackedOre(player, pos, restoredState, "CREATE_RESTORE");
@@ -506,8 +514,8 @@ public class OreVisibilityManager {
             return;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
+        ServerLevel level = player.serverLevel();
+        if (SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
             return;
         }
 
@@ -523,8 +531,8 @@ public class OreVisibilityManager {
             return;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
+        ServerLevel level = player.serverLevel();
+        if (SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
             return;
         }
 
@@ -554,8 +562,8 @@ public class OreVisibilityManager {
         return true;
     }
 
-    private void cleanupSpecialSubLevelRestoredOres(PlayerOreData data, long currentTick) {
-        data.specialSubLevelRestoredOres.entrySet().removeIf(entry -> currentTick >= entry.getValue());
+    private void cleanupSableRestoredOres(PlayerOreData data, long currentTick) {
+        data.sableRestoredOres.entrySet().removeIf(entry -> currentTick >= entry.getValue());
     }
 
     private void cleanupFreshPlacedOres(ServerPlayer player, PlayerOreData data, long currentTick) {
@@ -563,7 +571,7 @@ public class OreVisibilityManager {
             return;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         var iterator = data.freshPlacedOres.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<BlockPos, Long> entry = iterator.next();
@@ -600,9 +608,9 @@ public class OreVisibilityManager {
             return false;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (SubLevelCompatibility.isInSubLevel(level, pos)
-                || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
+        ServerLevel level = player.serverLevel();
+        if (SableOreIntegration.isInSubLevel(level, pos)
+                || SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
             return true;
         }
 
@@ -659,16 +667,16 @@ public class OreVisibilityManager {
 
         if (ORE_DEBUG) GLOBAL_VISIBILITY_CALLS.increment();
         PlayerOreData data = PLAYER_DATA.get(player.getUUID());
-        if (data != null && data.level == ((net.minecraft.server.level.ServerLevel) player.level())) {
+        if (data != null && data.level == player.serverLevel()) {
             if (ORE_DEBUG) data.debug.visibilityQueries++;
         } else {
             data = null;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (SubLevelCompatibility.isInSubLevel(level, pos)
-                || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
-            return recordVisibilityResult(data, true, "SUBLEVEL_CONTEXT");
+        ServerLevel level = player.serverLevel();
+        if (SableOreIntegration.isInSubLevel(level, pos)
+                || SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
+            return recordVisibilityResult(data, true, "SABLE_CONTEXT");
         }
         if (data == null) {
             return recordVisibilityResult(data, false, "NO_PLAYER_DATA");
@@ -718,7 +726,7 @@ public class OreVisibilityManager {
             return visibleResults;
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         PlayerOreData data = PLAYER_DATA.get(player.getUUID());
         if (data != null && data.level != level) {
             data = null;
@@ -740,10 +748,10 @@ public class OreVisibilityManager {
             if (pos == null) {
                 visible = false;
                 reason = "NULL_POSITION";
-            } else if (SubLevelCompatibility.isInSubLevel(level, pos)
-                    || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
+            } else if (SableOreIntegration.isInSubLevel(level, pos)
+                    || SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
                 visible = true;
-                reason = "SUBLEVEL_CONTEXT";
+                reason = "SABLE_CONTEXT";
             } else if (data == null) {
                 visible = false;
                 reason = "NO_PLAYER_DATA";
@@ -838,7 +846,7 @@ public class OreVisibilityManager {
             for (BlockPos pos : sectionOres) {
                 trackedChanged |= data.trackedOres.remove(pos);
                 data.freshPlacedOres.remove(pos);
-                data.specialSubLevelRestoredOres.remove(pos);
+                data.sableRestoredOres.remove(pos);
                 data.lastSealedRefreshTicks.remove(pos);
                 data.pendingRevealPackets.remove(pos);
                 if (data.revealedOres.remove(pos)) {
@@ -851,7 +859,7 @@ public class OreVisibilityManager {
     }
 
     private void processPlayer(ServerPlayer player) {
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         PlayerOreData data = getOrCreatePlayerData(player, level);
         updateViewState(player, data);
         long currentTick = level.getGameTime();
@@ -864,7 +872,7 @@ public class OreVisibilityManager {
         }
 
         cleanupFreshPlacedOres(player, data, currentTick);
-        cleanupSpecialSubLevelRestoredOres(data, currentTick);
+        cleanupSableRestoredOres(data, currentTick);
         processPhysicalProximity(player, data);
 
         int remainingBudget = MAX_VISIBILITY_CHECKS_PER_TICK;
@@ -936,19 +944,40 @@ public class OreVisibilityManager {
         }
 
         /*
-         * The cache covers every chunk-section cell that could intersect the
-         * discovery sphere from ANY point inside the player's current X/Z
-         * chunk and eye-Y section. Exact 3D distance is still enforced by the
-         * candidate processors. Rebuild only when one of those 16-block cells
-         * changes, not after every 8 blocks of movement.
+         * In the ordinary world, the cache conservatively covers every
+         * chunk-section cell that could intersect the discovery sphere from
+         * any point inside the player's current X/Z chunk and eye-Y section.
+         * In a Sable-transformed player context, world-space cell bounds do not
+         * safely describe transformed distances, so retain the original
+         * movement-based refresh behavior for that context.
          */
+        ServerLevel level = player.serverLevel();
+        boolean sableContext = SableOreIntegration.isPlayerInSubLevelContext(player, level);
+        if (sableContext != data.priorityAnchorSableContext) {
+            invalidateCandidateCache(data);
+            return;
+        }
+
         BlockPos playerPos = player.blockPosition();
         int chunkX = SectionPos.blockToSectionCoord(playerPos.getX());
         int chunkZ = SectionPos.blockToSectionCoord(playerPos.getZ());
+        boolean changedChunk = chunkX != data.priorityAnchorChunkX
+                || chunkZ != data.priorityAnchorChunkZ;
+
+        if (sableContext) {
+            double dx = player.getX() - data.priorityAnchorX;
+            double dy = player.getY() - data.priorityAnchorY;
+            double dz = player.getZ() - data.priorityAnchorZ;
+            boolean movedEnough = dx * dx + dy * dy + dz * dz
+                    >= LOOK_PRIORITY_REFRESH_DISTANCE_SQR;
+            if (movedEnough || changedChunk) {
+                invalidateCandidateCache(data);
+            }
+            return;
+        }
+
         int eyeSectionY = SectionPos.blockToSectionCoord((int) Math.floor(data.eyePosition.y));
-        if (chunkX != data.priorityAnchorChunkX
-                || chunkZ != data.priorityAnchorChunkZ
-                || eyeSectionY != data.priorityAnchorSectionY) {
+        if (changedChunk || eyeSectionY != data.priorityAnchorSectionY) {
             invalidateCandidateCache(data);
         }
     }
@@ -961,16 +990,18 @@ public class OreVisibilityManager {
         data.candidatePositions.clear();
         data.lookPriorityCursor = 0;
         data.backgroundCursor = 0;
-        data.lastBackgroundCycleTick = ((net.minecraft.server.level.ServerLevel) player.level()).getGameTime();
+        data.lastBackgroundCycleTick = player.serverLevel().getGameTime();
         int centerChunkX = SectionPos.blockToSectionCoord(player.blockPosition().getX());
         int centerChunkZ = SectionPos.blockToSectionCoord(player.blockPosition().getZ());
         int centerSectionY = SectionPos.blockToSectionCoord((int) Math.floor(data.eyePosition.y));
+        boolean sableContext = SableOreIntegration.isPlayerInSubLevelContext(player, player.serverLevel());
+        data.priorityAnchorSableContext = sableContext;
 
         for (ChunkOffset offset : CANDIDATE_CHUNK_OFFSETS) {
             int gapX = minimumCellGap(offset.x());
             int gapZ = minimumCellGap(offset.z());
             double horizontalDistanceSqr = gapX * gapX + gapZ * gapZ;
-            if (horizontalDistanceSqr > MAX_DISTANCE_SQR) {
+            if (!sableContext && horizontalDistanceSqr > MAX_DISTANCE_SQR) {
                 continue;
             }
 
@@ -983,6 +1014,12 @@ public class OreVisibilityManager {
             }
 
             for (Map.Entry<Integer, Set<BlockPos>> sectionEntry : chunkSections.entrySet()) {
+                if (sableContext) {
+                    // Sable may transform distance; use exact integration distance.
+                    addCandidateChunk(data, sectionEntry.getValue());
+                    continue;
+                }
+
                 int gapY = minimumCellGap(sectionEntry.getKey() - centerSectionY);
                 double minimumDistanceSqr = horizontalDistanceSqr + gapY * gapY;
                 if (minimumDistanceSqr <= MAX_DISTANCE_SQR) {
@@ -991,6 +1028,9 @@ public class OreVisibilityManager {
             }
         }
 
+        data.priorityAnchorX = player.getX();
+        data.priorityAnchorY = player.getY();
+        data.priorityAnchorZ = player.getZ();
         data.priorityAnchorChunkX = centerChunkX;
         data.priorityAnchorChunkZ = centerChunkZ;
         data.priorityAnchorSectionY = centerSectionY;
@@ -998,7 +1038,6 @@ public class OreVisibilityManager {
         data.fastLookScanCursor = 0;
         data.fastLookPending = !data.candidatePositions.isEmpty();
     }
-
 
     private void addCandidateChunk(PlayerOreData data, Set<BlockPos> chunkOres) {
         for (BlockPos pos : chunkOres) {
@@ -1010,13 +1049,14 @@ public class OreVisibilityManager {
 
     private boolean isValidCandidateCacheEntry(PlayerOreData data, BlockPos pos) {
         /*
-         * oresByChunk is the canonical index used by this loop. All tracked
-         * ore add/remove paths update it together with trackedOres, so a second
-         * trackedOres.contains(pos) lookup here only repeats the same test.
-         * Keep the revealed check to avoid filling the work list with ores
-         * that have already been permanently disclosed to this player.
+         * oresByChunk/section is the canonical index populated and removed
+         * together with trackedOres. Rechecking trackedOres.contains(pos) here
+         * repeats the same membership lookup for every indexed candidate.
+         * The exact 3D distance is enforced by the candidate processors.
          */
-        return !data.revealedOres.contains(pos);
+        return !data.revealedOres.contains(pos)
+                && (!data.priorityAnchorSableContext
+                || isWithinDistance(data, pos, MAX_DISTANCE_SQR));
     }
 
     private void invalidateCandidateCache(PlayerOreData data) {
@@ -1030,7 +1070,7 @@ public class OreVisibilityManager {
 
     private void processPhysicalProximity(ServerPlayer player, PlayerOreData data) {
         BlockPos center = player.blockPosition();
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         beginRevealedSnapshotBatch(player);
         try {
             for (int index = 0; index < PHYSICAL_PROXIMITY_VOLUME; index++) {
@@ -1055,8 +1095,8 @@ public class OreVisibilityManager {
             return;
         }
 
-        if (SubLevelCompatibility.isInSubLevel(level, pos)
-                || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos)) {
+        if (SableOreIntegration.isInSubLevel(level, pos)
+                || SableOreIntegration.isInPlayerSableContext(player, level, pos)) {
             if (data.trackedOres.contains(pos)) {
                 removeTrackedOre(data, pos);
             }
@@ -1167,7 +1207,7 @@ public class OreVisibilityManager {
     }
 
     private double fastLookCandidateScore(PlayerOreData data, BlockPos pos) {
-        Vec3 target = SubLevelCompatibility.projectToGlobal(data.level, pos);
+        Vec3 target = SableOreIntegration.projectToGlobal(data.level, pos);
         Vec3 direction = target.subtract(data.eyePosition);
         double distanceSqr = direction.lengthSqr();
         if (distanceSqr > MAX_DISTANCE_SQR) {
@@ -1259,29 +1299,29 @@ public class OreVisibilityManager {
         if (remainingBudget <= 0) {
             return 0;
         }
-        if (isExcludedBySpecialSubLevelContext(player, pos)) {
+        if (isExcludedBySableContext(player, pos)) {
             removeTrackedOre(data, pos);
             return remainingBudget;
         }
-        long currentTick = ((net.minecraft.server.level.ServerLevel) player.level()).getGameTime();
+        long currentTick = player.serverLevel().getGameTime();
         if (isFreshPlacedOre(data, pos, currentTick)) {
             return remainingBudget;
         }
-        BlockState state = ((net.minecraft.server.level.ServerLevel) player.level()).getBlockState(pos);
+        BlockState state = player.serverLevel().getBlockState(pos);
         if (!ProtectedBlockSanitizer.isOre(state)) {
             removeTrackedOre(data, pos);
             return remainingBudget;
         }
-        if (isOreSealedForCandidate(((net.minecraft.server.level.ServerLevel) player.level()), data, pos, currentTick)) {
+        if (isOreSealedForCandidate(player.serverLevel(), data, pos, currentTick)) {
             return remainingBudget;
         }
         return testCandidateLineOfSight(player, data, pos, state, remainingBudget, source);
     }
 
-    private boolean isExcludedBySpecialSubLevelContext(ServerPlayer player, BlockPos pos) {
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        return SubLevelCompatibility.isInSubLevel(level, pos)
-                || SubLevelCompatibility.isInPlayerSpecialSubLevelContext(player, level, pos);
+    private boolean isExcludedBySableContext(ServerPlayer player, BlockPos pos) {
+        ServerLevel level = player.serverLevel();
+        return SableOreIntegration.isInSubLevel(level, pos)
+                || SableOreIntegration.isInPlayerSableContext(player, level, pos);
     }
 
     private int testCandidateLineOfSight(ServerPlayer player, PlayerOreData data, BlockPos pos,
@@ -1351,8 +1391,8 @@ public class OreVisibilityManager {
         if (player == null || pos == null || state == null) {
             return;
         }
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        if (isExcludedBySpecialSubLevelContext(player, pos)) {
+        ServerLevel level = player.serverLevel();
+        if (isExcludedBySableContext(player, pos)) {
             return;
         }
         PlayerOreData data = getOrCreatePlayerData(player, level);
@@ -1364,7 +1404,7 @@ public class OreVisibilityManager {
             endRevealedSnapshotBatch(player);
         }
         for (BlockPos revealedPos : packetsToReveal) {
-            BlockState currentState = ((net.minecraft.server.level.ServerLevel) player.level()).getBlockState(revealedPos);
+            BlockState currentState = player.serverLevel().getBlockState(revealedPos);
             if (!ProtectedBlockSanitizer.isOre(currentState)) {
                 continue;
             }
@@ -1393,11 +1433,11 @@ public class OreVisibilityManager {
                                                   boolean sendPacket, String source) {
         if (player == null || data == null || orePos == null || expectedState == null
                 || !ProtectedBlockSanitizer.isOre(expectedState)
-                || isExcludedBySpecialSubLevelContext(player, orePos)) {
+                || isExcludedBySableContext(player, orePos)) {
             return List.of();
         }
 
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
+        ServerLevel level = player.serverLevel();
         if (data.level != level
                 || !level.hasChunk(orePos.getX() >> 4, orePos.getZ() >> 4)
                 || !isWithinDistance(player, orePos, MAX_DISTANCE_SQR)) {
@@ -1448,14 +1488,14 @@ public class OreVisibilityManager {
 
     private void processRevealedPosition(ServerPlayer player, PlayerOreData data,
                                          BlockPos pos, long currentTick) {
-        if (isExcludedBySpecialSubLevelContext(player, pos)) {
+        if (isExcludedBySableContext(player, pos)) {
             removeTrackedOre(data, pos);
             return;
         }
         if (isFreshPlacedOre(data, pos, currentTick)) {
             return;
         }
-        BlockState state = ((net.minecraft.server.level.ServerLevel) player.level()).getBlockState(pos);
+        BlockState state = player.serverLevel().getBlockState(pos);
         if (!ProtectedBlockSanitizer.isOre(state)) {
             removeTrackedOre(data, pos);
             revealCurrentServerState(player, pos);
@@ -1465,8 +1505,8 @@ public class OreVisibilityManager {
 
     private boolean hasLineOfSight(ServerPlayer player, PlayerOreData data, BlockPos pos) {
         if (ORE_DEBUG) data.debug.totalLosChecks++;
-        ServerLevel level = ((net.minecraft.server.level.ServerLevel) player.level());
-        Vec3 eye = SubLevelCompatibility.projectToContainingSubLevel(level, data.eyePosition, pos);
+        ServerLevel level = player.serverLevel();
+        Vec3 eye = SableOreIntegration.projectToContainingSubLevel(level, data.eyePosition, pos);
         for (double[] sample : VISIBILITY_SAMPLES) {
             Vec3 target = new Vec3(pos.getX() + sample[0], pos.getY() + sample[1], pos.getZ() + sample[2]);
             if (traceVisibilityRay(level, player, eye, target, pos)) {
@@ -1512,14 +1552,14 @@ public class OreVisibilityManager {
 
     private boolean isWithinPhysicalProximity(ServerPlayer player, BlockPos pos) {
         Vec3 playerCenter = Vec3.atCenterOf(player.blockPosition());
-        Vec3 oreCenter = SubLevelCompatibility.projectToGlobal(((net.minecraft.server.level.ServerLevel) player.level()), pos);
+        Vec3 oreCenter = SableOreIntegration.projectToGlobal(player.serverLevel(), pos);
         return Math.abs(oreCenter.x - playerCenter.x) <= PHYSICAL_PROXIMITY_RADIUS
                 && Math.abs(oreCenter.y - playerCenter.y) <= PHYSICAL_PROXIMITY_RADIUS
                 && Math.abs(oreCenter.z - playerCenter.z) <= PHYSICAL_PROXIMITY_RADIUS;
     }
 
     private boolean isInsideViewCone(PlayerOreData data, BlockPos pos) {
-        Vec3 target = SubLevelCompatibility.projectToGlobal(data.level, pos);
+        Vec3 target = SableOreIntegration.projectToGlobal(data.level, pos);
         Vec3 direction = target.subtract(data.eyePosition);
         if (direction.lengthSqr() <= 1.0E-8D) {
             return true;
@@ -1528,7 +1568,7 @@ public class OreVisibilityManager {
     }
 
     private boolean isWithinDistance(ServerPlayer player, BlockPos pos, double maxDistanceSqr) {
-        return SubLevelCompatibility.distanceSquared(((net.minecraft.server.level.ServerLevel) player.level()), player.getEyePosition(), pos)
+        return SableOreIntegration.distanceSquared(player.serverLevel(), player.getEyePosition(), pos)
                 <= maxDistanceSqr;
     }
 
@@ -1537,11 +1577,11 @@ public class OreVisibilityManager {
     }
 
     private double distanceToEyeSqr(PlayerOreData data, BlockPos pos) {
-        return SubLevelCompatibility.distanceSquared(data.level, data.eyePosition, pos);
+        return SableOreIntegration.distanceSquared(data.level, data.eyePosition, pos);
     }
 
     private void revealOre(ServerPlayer player, BlockPos pos, BlockState state) {
-        if (player == null || pos == null || state == null || isExcludedBySpecialSubLevelContext(player, pos)) {
+        if (player == null || pos == null || state == null || isExcludedBySableContext(player, pos)) {
             return;
         }
         PlayerOreData data = PLAYER_DATA.get(player.getUUID());
@@ -1552,27 +1592,27 @@ public class OreVisibilityManager {
     }
 
     private void revealCurrentServerState(ServerPlayer player, BlockPos pos) {
-        if (player == null || pos == null || isExcludedBySpecialSubLevelContext(player, pos)) {
+        if (player == null || pos == null || isExcludedBySableContext(player, pos)) {
             return;
         }
-        BlockState state = ((net.minecraft.server.level.ServerLevel) player.level()).getBlockState(pos);
+        BlockState state = player.serverLevel().getBlockState(pos);
         revealOre(player, pos, state);
     }
 
     private void hideOre(ServerPlayer player, BlockPos pos) {
-        if (player == null || pos == null || isExcludedBySpecialSubLevelContext(player, pos)) {
+        if (player == null || pos == null || isExcludedBySableContext(player, pos)) {
             return;
         }
         PlayerOreData data = PLAYER_DATA.get(player.getUUID());
         if (data != null && data.revealedSnapshot.get().contains(pos.immutable())) {
             return;
         }
-        BlockState serverState = ((net.minecraft.server.level.ServerLevel) player.level()).getBlockState(pos);
+        BlockState serverState = player.serverLevel().getBlockState(pos);
         if (!ProtectedBlockSanitizer.isOre(serverState)) {
             revealCurrentServerState(player, pos);
             return;
         }
-        BlockState replacement = ProtectedBlockSanitizer.getOreReplacementState(((net.minecraft.server.level.ServerLevel) player.level()), serverState);
+        BlockState replacement = ProtectedBlockSanitizer.getOreReplacementState(player.serverLevel(), serverState);
         if (data != null) {
             if (ORE_DEBUG) data.debug.hidePackets++;
         }
@@ -1619,7 +1659,7 @@ public class OreVisibilityManager {
             }
         }
         data.freshPlacedOres.remove(pos);
-        data.specialSubLevelRestoredOres.remove(pos);
+        data.sableRestoredOres.remove(pos);
         data.lastSealedRefreshTicks.remove(pos);
         data.pendingRevealPackets.remove(pos);
         SealedOreCache.remove(data.level, pos);
@@ -1720,7 +1760,7 @@ public class OreVisibilityManager {
                         + "LOS total/hits={}/{} SEALED checks/skips/refreshes={}/{}/{} chunkPacketCalls={} "
                         + "packetQueryCalls/LOS/hits={}/{}/{} SINGLE calls/blocks/new={}/{}/{} packets reveal/hide={}/{} "
                         + "chunkUnwatch calls/removed={}/{}",
-                player.getName().getString(), data.level.dimension().identifier(), player.blockPosition(),
+                player.getName().getString(), data.level.dimension().location(), player.blockPosition(),
                 data.trackedOres.size(), data.revealedOres.size(), data.oresByChunk.size(),
                 d.trackCalls, d.trackNew, d.visibilityQueries, d.visibilityTrue, d.visibilityFalse,
                 d.lastVisibilityReason, d.visibilityReasons, GLOBAL_VISIBILITY_CALLS.sum(),
@@ -1784,7 +1824,7 @@ public class OreVisibilityManager {
         private final Set<BlockPos> trackedOres = new HashSet<>();
         private final Set<BlockPos> revealedOres = new HashSet<>();
         private final Map<BlockPos, Long> freshPlacedOres = new HashMap<>();
-        private final Map<BlockPos, Long> specialSubLevelRestoredOres = new HashMap<>();
+        private final Map<BlockPos, Long> sableRestoredOres = new HashMap<>();
         private final List<BlockPos> revealedOreList = new ArrayList<>();
         private final Map<BlockPos, Integer> revealedOreIndices = new HashMap<>();
         private final Set<BlockPos> pendingRevealPackets = new HashSet<>();
@@ -1801,9 +1841,13 @@ public class OreVisibilityManager {
         private final List<BlockPos> candidatePositions = new ArrayList<>();
         private int lookPriorityCursor;
         private boolean candidateCacheDirty = true;
+        private double priorityAnchorX = Double.NaN;
+        private double priorityAnchorY = Double.NaN;
+        private double priorityAnchorZ = Double.NaN;
         private int priorityAnchorChunkX = Integer.MIN_VALUE;
         private int priorityAnchorChunkZ = Integer.MIN_VALUE;
         private int priorityAnchorSectionY = Integer.MIN_VALUE;
+        private boolean priorityAnchorSableContext;
         private int backgroundCursor;
         private int revealedOreCursor;
         private long lastBackgroundCycleTick = Long.MIN_VALUE;

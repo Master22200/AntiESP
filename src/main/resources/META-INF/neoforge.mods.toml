@@ -1,3 +1,5 @@
+# This is an example neoforge.mods.toml file.
+
 modLoader="javafml"
 loaderVersion="${loader_version_range}"
 license="${mod_license}"
@@ -8,15 +10,26 @@ version="${mod_version}"
 displayName="${mod_name}"
 
 description='''
-Server-side AntiESP / Anti-Xray protection for Minecraft 1.21.11 NeoForge.
+Server-side AntiESP / Anti-XRay protection.
 Ores and protected containers are personalized per player. Ore visibility
-uses server-side checks. The authoritative server world is never modified
-to hide ore. This initial core-only port does not include optional Create, Sable, or Aeronautics integrations.
+uses server-side checks, with explicitly configured proximity and
+restoration exceptions. The authoritative server world is never modified
+to hide ore.
 '''
 
 # Core AntiESP mixins: always loaded.
 [[mixins]]
 config="${mod_id}.mixins.json"
+
+# Create integration: only loaded when Create is installed.
+[[mixins]]
+config="antiesp.create.mixins.json"
+requiredMods=["create"]
+
+# Sable integration: only loaded when Sable is installed.
+[[mixins]]
+config="antiesp.sable.mixins.json"
+requiredMods=["sable"]
 
 # NeoForge dependency.
 [[dependencies.${mod_id}]]
@@ -32,4 +45,20 @@ modId="minecraft"
 type="required"
 versionRange="${minecraft_version_range}"
 ordering="NONE"
+side="BOTH"
+
+# Optional Create dependency. The integration is applied only when Create is present.
+[[dependencies.${mod_id}]]
+modId="create"
+type="optional"
+versionRange="[6.0.10,6.1)"
+ordering="AFTER"
+side="BOTH"
+
+# Optional Sable dependency.
+[[dependencies.${mod_id}]]
+modId="sable"
+type="optional"
+versionRange="[2.0.5,2.1)"
+ordering="AFTER"
 side="BOTH"

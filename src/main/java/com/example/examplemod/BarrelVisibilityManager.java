@@ -45,7 +45,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  *     visible container -> real BlockState
  *     hidden container  -> AIR
  *
- * optional sub-level integration sub-levels are intentionally excluded from
+ * Sable / Aeronautics sub-levels are intentionally excluded from
  * AntiESP container tracking. Their containers remain fully visible.
  *
  * Scheduling model:
@@ -485,9 +485,9 @@ public final class BarrelVisibilityManager {
      *
      * The Level comes from the authoritative interaction event.
      *
-     * optional sub-level integration containers are outside ordinary AntiESP
+     * Sable/Aeronautics containers are outside ordinary AntiESP
      * container visibility rules when they belong to the player's
-     * current optional sub-level context.
+     * current Sable context.
      */
     public boolean isBarrelVisible(
             ServerPlayer player,
@@ -501,10 +501,10 @@ public final class BarrelVisibilityManager {
         }
 
         /*
-         * optional sub-level integration interaction is outside ordinary AntiESP
+         * Sable/Aeronautics interaction is outside ordinary AntiESP
          * container visibility rules.
          */
-        if (SubLevelCompatibility.isInPlayerSpecialSubLevelContext(
+        if (SableOreIntegration.isInPlayerSableContext(
                 player,
                 level,
                 pos
@@ -516,7 +516,7 @@ public final class BarrelVisibilityManager {
          * Ordinary container tracking belongs to the player's
          * actual ServerLevel.
          */
-        if (level != ((net.minecraft.server.level.ServerLevel) player.level())) {
+        if (level != player.serverLevel()) {
             return false;
         }
 
@@ -540,13 +540,13 @@ public final class BarrelVisibilityManager {
         }
 
         ServerLevel level =
-                ((net.minecraft.server.level.ServerLevel) player.level());
+                player.serverLevel();
 
         /*
          * Full AntiESP bypass for a block which is actually located
-         * inside an optional sub-level integration sub-level.
+         * inside a Sable/Aeronautics sub-level.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -708,7 +708,7 @@ public final class BarrelVisibilityManager {
     }
 
     /**
-     * Регистрирует контейнер, который optional sub-level только что восстановил
+     * Регистрирует контейнер, который Sable только что восстановил
      * обратно в parent ServerLevel.
      *
      * Важно:
@@ -727,7 +727,7 @@ public final class BarrelVisibilityManager {
      * Это устраняет состояние "сундук невидим до ПКМ" без создания
      * fake tracking для unwatched chunks.
      */
-    public void markSpecialSubLevelRestoredContainer(
+    public void markSableRestoredContainer(
             ServerLevel level,
             BlockPos pos,
             BlockState restoredState
@@ -748,7 +748,7 @@ public final class BarrelVisibilityManager {
         /*
          * На всякий случай не регистрируем настоящий sub-level.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -773,7 +773,7 @@ public final class BarrelVisibilityManager {
                 level.players()) {
 
             if (player == null
-                    || ((net.minecraft.server.level.ServerLevel) player.level()) != level) {
+                    || player.serverLevel() != level) {
                 continue;
             }
 
@@ -784,7 +784,7 @@ public final class BarrelVisibilityManager {
              * IMPORTANT:
              *
              * Do NOT create a new tracking chunk here.
-             * optional sub-level restore is allowed to reinsert the container only
+             * Sable restore is allowed to reinsert the container only
              * for a chunk which is already tracked for this player.
              */
             Map<TrackingChunkKey, Set<BlockPos>> playerChunks =
@@ -1279,12 +1279,12 @@ public final class BarrelVisibilityManager {
                 event.getChunk();
 
         /*
-         * Full optional sub-level integration bypass.
+         * Full Sable/Aeronautics bypass.
          *
-         * optional sub-level chunks are not inserted into the ordinary
+         * Sable chunks are not inserted into the ordinary
          * AntiESP container tracking structure.
          */
-        if (SubLevelCompatibility.isSpecialSubLevelChunk(
+        if (SableOreIntegration.isSableSubLevelChunk(
                 chunk
         )) {
             return;
@@ -1298,7 +1298,7 @@ public final class BarrelVisibilityManager {
 
         levelByPlayer.put(
                 playerId,
-                ((net.minecraft.server.level.ServerLevel) player.level())
+                player.serverLevel()
         );
 
         Map<TrackingChunkKey, Set<BlockPos>> playerChunks =
@@ -1378,9 +1378,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Defensive optional sub-level bypass.
+         * Defensive Sable bypass.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1416,9 +1416,9 @@ public final class BarrelVisibilityManager {
         }
 
         /*
-         * Full optional sub-level integration bypass.
+         * Full Sable/Aeronautics bypass.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1687,9 +1687,9 @@ public final class BarrelVisibilityManager {
                 event.getPos().immutable();
 
         /*
-         * Never add optional sub-level integration containers to AntiESP tracking.
+         * Never add Sable/Aeronautics containers to AntiESP tracking.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1757,9 +1757,9 @@ public final class BarrelVisibilityManager {
                 event.getPos().immutable();
 
         /*
-         * optional sub-level integration is completely outside AntiESP tracking.
+         * Sable/Aeronautics is completely outside AntiESP tracking.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -1964,10 +1964,10 @@ public final class BarrelVisibilityManager {
                         containerIterator.next();
 
                 /*
-                 * Defensive cleanup for any stale optional sub-level entry
+                 * Defensive cleanup for any stale Sable entry
                  * that might have been inserted before this bypass.
                  */
-                if (SubLevelCompatibility.isInSubLevel(
+                if (SableOreIntegration.isInSubLevel(
                         level,
                         pos
                 )) {
@@ -2022,7 +2022,7 @@ public final class BarrelVisibilityManager {
             ServerLevel trackedLevel
     ) {
         return trackedLevel != null
-                && trackedLevel != ((net.minecraft.server.level.ServerLevel) player.level());
+                && trackedLevel != player.serverLevel();
     }
 
     private void clearPlayerTracking(
@@ -2052,9 +2052,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Defensive optional sub-level bypass.
+         * Defensive Sable bypass.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -2145,9 +2145,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Never send AntiESP reveal packets for optional sub-level integration.
+         * Never send AntiESP reveal packets for Sable/Aeronautics.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {
@@ -2202,9 +2202,9 @@ public final class BarrelVisibilityManager {
             BlockPos pos
     ) {
         /*
-         * Never replace an optional sub-level integration container with AIR.
+         * Never replace a Sable/Aeronautics container with AIR.
          */
-        if (SubLevelCompatibility.isInSubLevel(
+        if (SableOreIntegration.isInSubLevel(
                 level,
                 pos
         )) {

@@ -48,7 +48,7 @@ public final class SealedOreCache {
         }
 
         return isSealed(
-                ((net.minecraft.server.level.ServerLevel) player.level()),
+                player.serverLevel(),
                 orePos
         );
     }

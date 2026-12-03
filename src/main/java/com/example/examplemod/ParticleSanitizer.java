@@ -67,7 +67,7 @@ public final class ParticleSanitizer {
 
         BlockState replacement =
                 ProtectedBlockSanitizer.getOreReplacementState(
-                        ((net.minecraft.server.level.ServerLevel) player.level()),
+                        player.serverLevel(),
                         particleState
                 );
 
@@ -117,14 +117,14 @@ public final class ParticleSanitizer {
                 );
 
         BlockState serverState =
-                ((net.minecraft.server.level.ServerLevel) player.level())
+                player.serverLevel()
                         .getBlockState(
                                 particlePos
                         );
 
         if (!ProtectedContainerRegistry.isProtectedContainer(
                 serverState,
-                ((net.minecraft.server.level.ServerLevel) player.level())
+                player.serverLevel()
                         .getBlockEntity(
                                 particlePos
                         )
