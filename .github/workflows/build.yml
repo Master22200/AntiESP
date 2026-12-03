@@ -49,7 +49,7 @@ jobs:
         run: ./scripts/verify-port.ps1
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: AntiESP-Minecraft-1.21.11-NeoForge
           path: build/libs/*.jar
