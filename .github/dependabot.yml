@@ -1,0 +1,77 @@
+version: 2
+updates:
+  # Default branch: Minecraft 1.21.11 / NeoForge 21.11.48 / Java 21.
+  # The default-branch entries are also used for Dependabot security updates.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Europe/Kyiv"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(1.21.11)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Europe/Kyiv"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci(1.21.11)"
+
+  # Minecraft 1.21.1 / NeoForge 21.1.250 / Java 21.
+  # target-branch isolates version-update PRs to this source line.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    target-branch: "mc-1.21.1"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Europe/Kyiv"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(1.21.1)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "mc-1.21.1"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Europe/Kyiv"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci(1.21.1)"
+
+  # Minecraft 1.20.1 / NeoForge 47.1.106 / Java 17.
+  # target-branch isolates version-update PRs to this source line.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    target-branch: "mc-1.20.1"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Europe/Kyiv"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(1.20.1)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "mc-1.20.1"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Europe/Kyiv"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci(1.20.1)"
