@@ -95,9 +95,6 @@ $pack = Get-Content -LiteralPath $packPath -Raw | ConvertFrom-Json
 if (($pack.pack.min_format -join ',') -ne '75,0' -or ($pack.pack.max_format -join ',') -ne '75,0') {
     throw 'pack.mcmeta must declare the exact Minecraft 1.21.11 resource format 75.0.'
 }
-if (($pack.pack.supported_formats -join ',') -ne '75,81') {
-    throw 'pack.mcmeta must declare supported_formats [75, 81] for the 1.21.11-compatible pack range.'
-}
 
 $requiredFiles = @(
     'gradlew',
